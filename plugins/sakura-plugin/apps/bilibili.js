@@ -94,6 +94,13 @@ async function buildBiliCookie(baseCookie, forceRefresh = false) {
   return [base, buvid].filter(Boolean).join("; ");
 }
 
+// B站分享短链域名：b23.tv 之外，新版客户端分享卡片会用 bili2233.cn 等
+const BILI_SHORT_LINK_RE = /(?:b23\.tv|bili2233\.cn|bili22\.cn|bili23\.cn|bili33\.cn)/i;
+
+function isBiliUrl(url) {
+  return BILI_SHORT_LINK_RE.test(url) || /bilibili\.com/i.test(url);
+}
+
 const TEMP_DIR = path.join(plugindata, "bilibili_temp");
 
 let lastVideoSentTimestamp = 0;
@@ -120,7 +127,8 @@ export class bilibili extends plugin {
 
   handleBiliLink = OnEvent("message", async (e) => {
     if (
-      !/(b23.tv|bilibili.com|BV[a-zA-Z0-9]{10})|^#?(b|B站解析)$/i.test(e.msg) &&
+      !isBiliUrl(e.msg) &&
+      !/BV[a-zA-Z0-9]{10}|^#?(b|B站解析)$/i.test(e.msg) &&
       !e.message?.some((s) => s.type === "json")
     ) {
       return false;
@@ -236,10 +244,7 @@ export class bilibili extends plugin {
             const genericMatches = msg.text.match(/https?:\/\/\S+/g);
             if (genericMatches && genericMatches.length > 0) {
               for (const candidate of genericMatches) {
-                if (
-                  candidate.includes("b23.tv") ||
-                  candidate.includes("bilibili.com")
-                ) {
+                if (isBiliUrl(candidate)) {
                   url = candidate;
                   break;
                 }
@@ -255,10 +260,7 @@ export class bilibili extends plugin {
       const genericMatches = e.msg.match(/https?:\/\/\S+/g);
       if (genericMatches && genericMatches.length > 0) {
         for (const candidate of genericMatches) {
-          if (
-            candidate.includes("b23.tv") ||
-            candidate.includes("bilibili.com")
-          ) {
+          if (isBiliUrl(candidate)) {
             url = candidate;
             break;
           }
@@ -279,7 +281,7 @@ export class bilibili extends plugin {
       return `BV${bvMatch[1]}`;
     }
 
-    if (url.includes("b23.tv")) {
+    if (BILI_SHORT_LINK_RE.test(url)) {
       try {
         const response = await fetch(url, {
           method: "GET",
