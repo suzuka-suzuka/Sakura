@@ -50,6 +50,50 @@ function parseContentLength(header) {
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+// B站风控：带浏览器 UA 但缺少 buvid3 设备 Cookie 的请求会被返回 412 HTML 页面。
+// 自动从 spi 接口获取 buvid3/buvid4 并缓存，补到 Cookie 里。
+const BUVID_SPI_URL = "https://api.bilibili.com/x/frontend/finger/spi";
+const BUVID_TTL_MS = 24 * 60 * 60 * 1000;
+let buvidCache = null;
+let buvidPending = null;
+
+async function getBuvidCookie(forceRefresh = false) {
+  if (!forceRefresh && buvidCache && buvidCache.expiresAt > Date.now()) {
+    return buvidCache.cookie;
+  }
+  if (!buvidPending) {
+    buvidPending = (async () => {
+      try {
+        const response = await fetch(BUVID_SPI_URL);
+        const json = await response.json();
+        const b3 = json?.data?.b_3;
+        if (json?.code !== 0 || !b3) {
+          throw new Error(`code=${json?.code}, message=${json?.message}`);
+        }
+        const b4 = json.data.b_4;
+        const cookie = b4 ? `buvid3=${b3}; buvid4=${b4}` : `buvid3=${b3}`;
+        buvidCache = { cookie, expiresAt: Date.now() + BUVID_TTL_MS };
+        return cookie;
+      } catch (error) {
+        logger.warn(`获取 B站 buvid 失败: ${error.message}`);
+        return "";
+      } finally {
+        buvidPending = null;
+      }
+    })();
+  }
+  return buvidPending;
+}
+
+async function buildBiliCookie(baseCookie, forceRefresh = false) {
+  const base = String(baseCookie || "").trim().replace(/;\s*$/, "");
+  if (/(?:^|;\s*)buvid3=/.test(base)) {
+    return base;
+  }
+  const buvid = await getBuvidCookie(forceRefresh);
+  return [base, buvid].filter(Boolean).join("; ");
+}
+
 const TEMP_DIR = path.join(plugindata, "bilibili_temp");
 
 let lastVideoSentTimestamp = 0;
@@ -68,6 +112,10 @@ export class bilibili extends plugin {
   }
   get appconfig() {
     return setting.getConfig("bilicookie");
+  }
+
+  getBiliCookie(forceRefresh = false) {
+    return buildBiliCookie(this.appconfig.cookie, forceRefresh);
   }
 
   handleBiliLink = OnEvent("message", async (e) => {
@@ -253,22 +301,36 @@ export class bilibili extends plugin {
   }
 
   async getVideoInfo(bvId) {
-    const BILI_COOKIE = this.appconfig.cookie || "";
     const url = `https://api.bilibili.com/x/web-interface/view?bvid=${bvId}`;
     try {
-      const response = await fetch(url, {
-        headers: {
-          Cookie: BILI_COOKIE,
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36",
-          Referer: `https://www.bilibili.com/video/${bvId}`,
-        },
-      });
-      const json = await response.json();
-      if (json.code === 0) {
-        return json.data;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetch(url, {
+          headers: {
+            Cookie: await this.getBiliCookie(attempt > 0),
+            "User-Agent": USER_AGENT,
+            Referer: `https://www.bilibili.com/video/${bvId}`,
+          },
+        });
+        if (response.status === 412 && attempt === 0) {
+          logger.warn("视频信息API返回412（B站风控），刷新 buvid 后重试");
+          continue;
+        }
+        const text = await response.text();
+        let json;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          logger.error(
+            `API获取视频信息返回非JSON: status=${response.status}, content-type=${response.headers.get("content-type")}, body=${text.slice(0, 200)}`
+          );
+          return null;
+        }
+        if (json.code === 0) {
+          return json.data;
+        }
+        logger.error(`API获取视频信息失败: ${json.message}`);
+        return null;
       }
-      logger.error(`API获取视频信息失败: ${json.message}`);
       return null;
     } catch (error) {
       logger.error("请求视频信息API时出错:", error);
@@ -277,7 +339,7 @@ export class bilibili extends plugin {
   }
 
   async getComments(aid, count = 5) {
-    const BILI_COOKIE = this.appconfig.cookie || "";
+    const BILI_COOKIE = await this.getBiliCookie();
     const url = `https://api.bilibili.com/x/v2/reply/main?type=1&oid=${aid}&mode=3`;
     try {
       const response = await fetch(url, { headers: { Cookie: BILI_COOKIE } });
@@ -378,7 +440,7 @@ export class bilibili extends plugin {
   }
 
   async getPlayUrls(bvId, cid, duration) {
-    const BILI_COOKIE = this.appconfig.cookie || "";
+    const BILI_COOKIE = await this.getBiliCookie();
     const targetQn = this.autoQuality(duration);
     const url = `https://api.bilibili.com/x/player/playurl?bvid=${bvId}&cid=${cid}&fnval=80`;
     try {
