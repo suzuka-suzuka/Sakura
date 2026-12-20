@@ -10,7 +10,7 @@ import { rollbackFishingWaters } from '../lib/migrations/rollbackFishingWaters.j
 const schema = fs.readFileSync(new URL('../lib/Database.js', import.meta.url), 'utf8')
   .match(/this\.db\.exec\(\x60([\s\S]*?)\x60\)/)[1];
 
-function fixture(t) {
+function fixture(t, { waters = true } = {}) {
   const root = fs.realpathSync(os.tmpdir());
   const dir = fs.mkdtempSync(path.join(root, 'sakura-rollback-'));
   const db = new Database(path.join(dir, 'sakura.sqlite'));
@@ -24,6 +24,7 @@ function fixture(t) {
   db.exec(schema);
   assert.equal(rollbackFishingWaters(db), null);
   assert.ok(!fs.existsSync(path.join(dir, 'backups')));
+  if (!waters) return { db, dir };
   db.exec(`
     CREATE TABLE fishing_waters (group_id TEXT);
     CREATE TABLE fishing_specimens (id INTEGER PRIMARY KEY);
@@ -57,6 +58,66 @@ function fixture(t) {
   `);
   return { db, dir };
 }
+
+function addRecordFields(db) {
+  db.exec(`
+    ALTER TABLE fishing_counts ADD COLUMN crown_count INTEGER DEFAULT 0;
+    ALTER TABLE fishing_counts ADD COLUMN max_weight_at INTEGER;
+    CREATE INDEX idx_fishing_counts_group_fish ON fishing_counts (group_id, fish_id);
+    INSERT INTO data_migrations VALUES ('fishing_crown_backfill', 1);
+    INSERT INTO fishing_counts
+      (group_id,user_id,fish_id,count,success_count,max_weight,shiny_count,crown_count,max_weight_at)
+      VALUES ('7','8','fish_carp',13,11,72.25,2,4,123456);
+  `);
+}
+
+test('只有王冠的旧库也先备份，删除旧字段和专用索引，保留个人图鉴及其他迁移标记', t => {
+  const { db, dir } = fixture(t, { waters: false });
+  addRecordFields(db);
+  db.exec("INSERT INTO data_migrations VALUES ('rollback_fishing_waters_ff26c85', 2)");
+  const result = rollbackFishingWaters(db);
+  assert.equal(result.waters, false);
+  assert.equal(result.records, true);
+  const backup = new Database(result.backup, { readonly: true, fileMustExist: true });
+  try {
+    assert.deepEqual(backup.prepare('SELECT crown_count, max_weight_at FROM fishing_counts').raw().get(), [4, 123456]);
+  } finally {
+    backup.close();
+  }
+  assert.deepEqual(db.prepare('SELECT * FROM fishing_counts').get(), {
+    group_id: '7', user_id: '8', fish_id: 'fish_carp', count: 13, success_count: 11, max_weight: 72.25, shiny_count: 2,
+  });
+  assert.ok(!db.pragma('index_list(fishing_counts)').some(row => row.name === 'idx_fishing_counts_group_fish'));
+  assert.deepEqual(db.prepare('SELECT * FROM data_migrations').raw().all(), [['rollback_fishing_waters_ff26c85', 2]]);
+  assert.equal(rollbackFishingWaters(db), null);
+  assert.equal(fs.readdirSync(path.join(dir, 'backups')).length, 1);
+});
+
+test('尚未建立迁移表、仅存在部分旧字段时也可以安全清理', t => {
+  const { db } = fixture(t, { waters: false });
+  db.exec('DROP TABLE data_migrations; ALTER TABLE fishing_counts ADD COLUMN max_weight_at INTEGER');
+  assert.equal(rollbackFishingWaters(db).records, true);
+  assert.ok(!db.pragma('table_info(fishing_counts)').some(row => row.name === 'max_weight_at'));
+  assert.equal(rollbackFishingWaters(db), null);
+});
+
+test('删列失败时连同海域退款和已删除的列一起回滚，修复后只退一次', t => {
+  const { db } = fixture(t);
+  addRecordFields(db);
+  db.exec('CREATE INDEX test_dependency ON fishing_counts(max_weight_at)');
+  assert.throws(() => rollbackFishingWaters(db), /test_dependency/);
+  assert.deepEqual(db.prepare("SELECT crown_count, max_weight_at FROM fishing_counts WHERE group_id='7'").raw().get(), [4, 123456]);
+  assert.ok(db.pragma('index_list(fishing_counts)').some(row => row.name === 'idx_fishing_counts_group_fish'));
+  assert.equal(db.prepare("SELECT coins FROM economy WHERE group_id='1'").pluck().get(), 100);
+  assert.equal(db.prepare('SELECT id FROM fishing_specimens').pluck().get(), 7);
+  assert.deepEqual(db.prepare('SELECT name FROM data_migrations').pluck().all(), ['fishing_crown_backfill']);
+  db.exec('DROP INDEX test_dependency');
+  const result = rollbackFishingWaters(db);
+  assert.equal(result.refunds, 6);
+  assert.equal(result.records, true);
+  assert.equal(db.prepare("SELECT coins FROM economy WHERE group_id='1'").pluck().get(), 2214);
+  assert.equal(rollbackFishingWaters(db), null);
+});
 
 test('海域回退先保存含 WAL 的整库，仅退可核对的支出，恢复旧物品和收益，重复启动不重发', t => {
   const { db, dir } = fixture(t);

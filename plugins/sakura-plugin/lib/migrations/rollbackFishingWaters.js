@@ -3,6 +3,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 const MIGRATION = 'rollback_fishing_waters_ff26c85';
+const CROWN_BACKFILL = 'fishing_crown_backfill';
 const TABLES = ['fishing_specimens', 'fishing_journey', 'fishing_crew', 'fishing_explorers', 'fishing_waters'];
 const FISH = [
   'tide_blossom', 'tide_salmon', 'tide_ray', 'tide_sail', 'tide_crab', 'tide_comet',
@@ -30,7 +31,7 @@ function checkDatabase(db) {
 
 // 主连接持有 IMMEDIATE 写锁。独立只读连接用 SQLite 自身的快照合并 WAL，
 // 备份校验通过前不改玩家数据。备份包含整库，存放在私有数据目录内。
-function backupDatabase(db) {
+function backupDatabase(db, tables) {
   const source = fs.realpathSync(db.name);
   const root = path.join(path.dirname(source), 'backups');
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -53,7 +54,7 @@ function backupDatabase(db) {
   const snapshot = new Database(backup, { readonly: true, fileMustExist: true });
   try {
     checkDatabase(snapshot);
-    for (const table of [...TABLES, 'economy_transactions']) {
+    for (const table of tables) {
       const sql = `SELECT count(*) FROM ${table}`;
       if (snapshot.prepare(sql).pluck().get() !== db.prepare(sql).pluck().get()) {
         throw new Error(`[钓鱼回退] 备份记录数不符，已取消回退。${table}`);
@@ -154,16 +155,42 @@ function restoreLegacyFishing(db) {
   for (const table of TABLES) db.exec(`DROP TABLE ${table}`);
 }
 
+// 王冠早于海域上线，只有王冠的旧库甚至可能没有迁移表。按实际结构判断，
+// 旧字段、索引和补记标记清完即完成，不依赖海域退款的完成标记。
+function pendingRollback(db) {
+  const hasTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?");
+  const applied = hasTable.get('data_migrations') && db.prepare('SELECT 1 FROM data_migrations WHERE name = ?');
+  const waters = !!hasTable.get('fishing_waters') && !applied?.get(MIGRATION);
+  const columns = db.pragma('table_info(fishing_counts)').map(row => row.name);
+  const obsolete = ['crown_count', 'max_weight_at'].filter(name => columns.includes(name));
+  const index = db.pragma('index_list(fishing_counts)').some(row => row.name === 'idx_fishing_counts_group_fish');
+  const backfill = !!applied?.get(CROWN_BACKFILL);
+  if (!waters && !obsolete.length && !index && !backfill) return null;
+  const tables = waters ? [...TABLES, 'economy_transactions'] : [];
+  if (columns.length) tables.push('fishing_counts');
+  if (applied) tables.push('data_migrations');
+  return { waters, obsolete, index, backfill, tables };
+}
+
 export function rollbackFishingWaters(db) {
-  const hasWaters = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fishing_waters'");
-  if (!hasWaters.get()) return null;
+  if (!pendingRollback(db)) return null;
   return db.transaction(() => {
-    if (!hasWaters.get() || db.prepare('SELECT 1 FROM data_migrations WHERE name = ?').get(MIGRATION)) return null;
-    const report = { backup: backupDatabase(db), refunds: 0, coins: 0, materials: 0, scales: 0 };
-    const now = Date.now();
-    reimburse(db, report, now);
-    restoreLegacyFishing(db);
-    db.prepare('INSERT INTO data_migrations (name, applied_at) VALUES (?, ?)').run(MIGRATION, now);
+    const plan = pendingRollback(db);
+    if (!plan) return null;
+    const report = {
+      backup: backupDatabase(db, plan.tables), waters: plan.waters,
+      records: !!(plan.obsolete.length || plan.index || plan.backfill),
+      refunds: 0, coins: 0, materials: 0, scales: 0,
+    };
+    if (plan.waters) {
+      const now = Date.now();
+      reimburse(db, report, now);
+      restoreLegacyFishing(db);
+      db.prepare('INSERT INTO data_migrations (name, applied_at) VALUES (?, ?)').run(MIGRATION, now);
+    }
+    if (plan.index) db.exec('DROP INDEX idx_fishing_counts_group_fish');
+    for (const name of plan.obsolete) db.exec(`ALTER TABLE fishing_counts DROP COLUMN ${name}`);
+    if (plan.backfill) db.prepare('DELETE FROM data_migrations WHERE name = ?').run(CROWN_BACKFILL);
     checkDatabase(db);
     return report;
   }).immediate();

@@ -15,7 +15,7 @@ class DB {
 
     this.db = new Database(this.dbPath);
     this.db.pragma('journal_mode = WAL');
-    // 先备份、退回海域专属支出，再交给旧版初始化和定时清理。
+    // 先备份，按需退回海域专属支出、清理王冠和群纪录，再初始化。
     let rollback;
     try {
       rollback = rollbackFishingWaters(this.db);
@@ -25,7 +25,10 @@ class DB {
     }
     if (rollback) {
       const log = globalThis.logger ?? console;
-      log.info(`[钓鱼回退] 完成，退款 ${rollback.refunds} 笔共 ${rollback.coins} 樱花币，归还藏品 ${rollback.materials} 件，封存鲸鳞 ${rollback.scales} 枚。备份 ${rollback.backup}`);
+      const refunds = rollback.waters
+        ? `退款 ${rollback.refunds} 笔共 ${rollback.coins} 樱花币，归还藏品 ${rollback.materials} 件，封存鲸鳞 ${rollback.scales} 枚。` : '';
+      const records = rollback.records ? '已清理王冠和群纪录数据。' : '';
+      log.info(`[钓鱼回退] ${refunds}${records}备份 ${rollback.backup}`);
     }
     this.init();
   }
@@ -160,12 +163,10 @@ class DB {
         success_count INTEGER DEFAULT 0,
         max_weight REAL DEFAULT 0,
         shiny_count INTEGER DEFAULT 0,
-        crown_count INTEGER DEFAULT 0,
-        max_weight_at INTEGER,
         PRIMARY KEY (group_id, user_id, fish_id)
       );
 
-      -- 一次性数据迁移的完成标记（如王冠补记），记过就不再重跑。
+      -- 记录已完成的数据迁移，避免重复执行。
       CREATE TABLE IF NOT EXISTS data_migrations (
         name TEXT PRIMARY KEY,
         applied_at INTEGER NOT NULL
@@ -316,16 +317,6 @@ class DB {
     if (!this.db.pragma('table_info(fishing_stats)').some(column => column.name === 'nightmare_vulnerable')) {
       this.db.exec('ALTER TABLE fishing_stats ADD COLUMN nightmare_vulnerable INTEGER DEFAULT 0');
     }
-    // 王冠次数与最大重量的创下时间。旧数据的王冠由钓鱼插件按最大重量补记一次（见 data_migrations）；
-    // 创下时间留空，排序时视为最早，同重量仍由老纪录保持。
-    if (!this.db.pragma('table_info(fishing_counts)').some(column => column.name === 'crown_count')) {
-      this.db.exec('ALTER TABLE fishing_counts ADD COLUMN crown_count INTEGER DEFAULT 0');
-    }
-    if (!this.db.pragma('table_info(fishing_counts)').some(column => column.name === 'max_weight_at')) {
-      this.db.exec('ALTER TABLE fishing_counts ADD COLUMN max_weight_at INTEGER');
-    }
-    // 本群纪录按「群＋鱼种」查保持者；主键是 (群, 用户, 鱼种)，只靠它要扫全群的行。
-    this.db.exec('CREATE INDEX IF NOT EXISTS idx_fishing_counts_group_fish ON fishing_counts (group_id, fish_id)');
   }
 
   prepare(sql) {
