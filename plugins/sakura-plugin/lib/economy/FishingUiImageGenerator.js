@@ -34,7 +34,6 @@ const HANDLER_META = Object.freeze({
 
 const EXCLUSIVE_GROUP_STYLES = Object.freeze({
   coin_boost: { fill: "#FFF7E6", border: "#D4A04B" },
-  fishing_wish: { fill: "#F3EEFF", border: "#9A7BCC" },
 })
 
 function toFiniteNumber(value, fallback = 0) {

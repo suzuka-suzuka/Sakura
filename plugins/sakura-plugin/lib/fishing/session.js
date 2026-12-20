@@ -18,6 +18,8 @@ export const FISHING_PHASE = Object.freeze({
   fighting: "fighting",
   encounterPreparing: "encounter_preparing",
   encounter: "encounter",
+  // 钓上来后碰到收藏家，等玩家成交或还价；此时鱼已到手、尚未结算。
+  collector: "collector",
   settling: "settling",
 });
 
@@ -29,6 +31,8 @@ export const FISHING_ACTION = Object.freeze({
   pull: "pull",
   loosen: "loosen",
   attack: "attack",
+  acceptOffer: "accept_offer",
+  counterOffer: "counter_offer",
 });
 
 // 精准溜鱼中，无论最后一次选择“拉”还是“溜”，鱼逃远都采用同一结算口径。
@@ -49,12 +53,25 @@ export function parseFishingAction(phase, message) {
     if (/^溜鱼$/.test(msg)) return FISHING_ACTION.startTug;
     return null;
   }
+  if (phase === FISHING_PHASE.collector) {
+    if (/^成交$/.test(msg)) return FISHING_ACTION.acceptOffer;
+    if (parseCollectorAsk(msg) != null) return FISHING_ACTION.counterOffer;
+    return null;
+  }
   if (phase === FISHING_PHASE.fighting) {
     if (/^拉$/.test(msg)) return FISHING_ACTION.pull;
     if (/^溜$/.test(msg)) return FISHING_ACTION.loosen;
     if (/^攻$/.test(msg)) return FISHING_ACTION.attack;
   }
   return null;
+}
+
+// 「还价 800」「还价800币」都认，只取正整数金额。
+export function parseCollectorAsk(message) {
+  const match = String(message || "").trim().match(/^还价\s*(\d{1,9})\s*(?:樱花币|币)?$/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  return amount > 0 ? amount : null;
 }
 
 // 图鉴“遭遇”从鱼咬钩后开始计算；等待咬钩阶段与鱼雷事件不归入鱼类图鉴。

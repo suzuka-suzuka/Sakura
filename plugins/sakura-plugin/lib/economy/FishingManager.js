@@ -741,7 +741,8 @@ export default class FishingManager {
     return transaction.immediate();
   }
 
-  // 锦鲤许愿签与星愿瓶不设时限：许下之后一直挂着，直到下一次咬钩才兑现并消耗。
+  // 锦鲤许愿签与星愿瓶不设时限：许下之后一直挂着，直到下一次抛竿才消耗（各 50% 应验）。
+  // 两种互不影响，可以同时挂着；同一种只能挂一个。
   // 正因为不会过期，它们只能落在 fishing_stats 里——写进 Redis 就是一批永不回收的键。
   getPendingWishes(userId) {
     const userData = this.getUserData(userId);
@@ -751,14 +752,14 @@ export default class FishingManager {
     };
   }
 
-  // 已有任意一种许愿时返回 false，调用方据此退还道具。
+  // 已有锦鲤许愿时返回 false，调用方据此退还道具。
   setKoiWish(userId) {
     userId = String(userId);
     this._ensureUser(userId);
     const result = db.prepare(`
         UPDATE fishing_stats
         SET koi_wish = 1
-        WHERE group_id = ? AND user_id = ? AND COALESCE(koi_wish, 0) = 0 AND star_wish IS NULL
+        WHERE group_id = ? AND user_id = ? AND COALESCE(koi_wish, 0) = 0
     `).run(this.groupId, userId);
     return result.changes > 0;
   }
@@ -780,6 +781,7 @@ export default class FishingManager {
     return this.setKoiWish(userId);
   }
 
+  // 已有星愿时返回 false，调用方据此退还道具。
   setStarWish(userId, rarity) {
     userId = String(userId);
     const safeRarity = String(rarity || "").trim();
@@ -788,7 +790,7 @@ export default class FishingManager {
     const result = db.prepare(`
         UPDATE fishing_stats
         SET star_wish = ?
-        WHERE group_id = ? AND user_id = ? AND star_wish IS NULL AND COALESCE(koi_wish, 0) = 0
+        WHERE group_id = ? AND user_id = ? AND star_wish IS NULL
     `).run(safeRarity, this.groupId, userId);
     return result.changes > 0;
   }

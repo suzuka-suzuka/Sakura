@@ -1271,8 +1271,8 @@ export default class Economy extends plugin {
           return true;
         }
         const pending = fishingManager.getPendingWishes(userId);
-        const pendingMessage = "🌠 已有许愿在等待下一次咬钩，请完成后再用。\n本次未消耗道具。";
-        if (pending.koiWish || pending.starWish) {
+        const pendingMessage = `${isKoiWish ? "🎏 已有锦鲤许愿" : "🌠 已有星愿"}在等待下一竿，钓完再用。\n本次未消耗道具。`;
+        if (isKoiWish ? pending.koiWish : pending.starWish) {
           await e.reply(pendingMessage, 10);
           return true;
         }
@@ -1280,7 +1280,7 @@ export default class Economy extends plugin {
           await e.reply(`你没有【${item.name}】，无法使用~`, 10);
           return true;
         }
-        // 许愿不设时限，由数据库保证同群同玩家只能保留一种。
+        // 许愿不设时限；两种可以同时挂着，由数据库保证同一种只挂一个。
         const activated = isKoiWish
           ? fishingManager.setKoiWish(userId)
           : fishingManager.setStarWish(userId, rarity);
@@ -1291,8 +1291,8 @@ export default class Economy extends plugin {
         }
         await e.reply(
           isKoiWish
-            ? `🎏 你将【${item.name}】系在了樱枝上……\n🌸 许愿保留至下一次咬钩并消耗，常规渔获必定异色！`
-            : `🌠 你对着瓶中的流星许下“${rarity}”心愿……\n⭐ 星愿会一直留到下一次普通咬钩，届时必定为【${rarity}】品质！`,
+            ? `🎏 你将【${item.name}】系在了樱枝上……\n🌸 许愿留到下一竿消耗，有一半概率让常规渔获变成异色！`
+            : `🌠 你对着瓶中的流星许下“${rarity}”心愿……\n⭐ 星愿留到下一竿消耗，有一半概率钓到【${rarity}】品质！`,
         );
         return true;
       }

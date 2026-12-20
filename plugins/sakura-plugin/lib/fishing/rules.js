@@ -138,6 +138,12 @@ export const SHINY_EXP_MULTIPLIER = 4;
 export const SHINY_DIFFICULTY_MULTIPLIER = 1.25;
 const SHINY_EXCLUDED_RARITIES = new Set(["宝藏", "噩梦"]);
 const KOI_WISH_RARITIES = new Set(["垃圾", "普通", "精品", "稀有", "史诗", "传说"]);
+// 锦鲤许愿签与星愿瓶各自独立判定：抛竿时都会被消耗，但各只有一半概率应验，可以同时挂着。
+export const WISH_TRIGGER_CHANCE = 0.5;
+
+export function rollWishTrigger(random = Math.random) {
+  return Math.max(0, Math.min(0.999999999999, Number(random()) || 0)) < WISH_TRIGGER_CHANCE;
+}
 
 export function isShinyEligible(fish) {
   if (!fish || fish.isTorpedo) return false;
@@ -150,7 +156,7 @@ export function rollShiny(fish, random = Math.random) {
   return Math.max(0, Math.min(0.999999999999, Number(random()) || 0)) < SHINY_CHANCE;
 }
 
-// 锦鲤许愿签会被下一次咬钩无条件消耗，但只对垃圾至传说的非首领鱼生效。
+// 锦鲤许愿签应验（hasKoiWish 传本竿是否应验）时只对垃圾至传说的非首领鱼生效。
 // 宝藏、噩梦、鱼雷和首领仍按原本规则判定，不会被许愿签强制为异色。
 export function resolveKoiWishShiny(fish, hasKoiWish = false, random = Math.random) {
   const koiWishConsumed = Boolean(hasKoiWish);

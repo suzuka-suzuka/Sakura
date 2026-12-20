@@ -34,15 +34,14 @@ categories:
 
       # 首领鱼饵沿用 shop.yaml 中的 bait_boss，由所有钓点宝箱共同掉落。
 
-      # ===== 钓点专属道具（限时Buff均持续35分钟，两种许愿保留到下一次咬钩） =====
+      # ===== 钓点专属道具（限时Buff均持续35分钟，两种许愿保留到下一竿，可同时使用） =====
       - id: item_sign_koi
         name: 锦鲤许愿签
         icon: 🎏
         type: consumable
         convertible: true
         instant_effect: koi_wish
-        exclusive_group: fishing_wish
-        description: 樱花池塘专属道具。许愿保留至下一次咬钩并消耗，常规渔获必定异色。
+        description: 樱花池塘专属道具。许愿保留到下一竿并消耗，有 50% 概率让常规渔获变成异色；可与星愿瓶同时使用。
 
       - id: item_charm_river
         name: 河神垂青
@@ -89,8 +88,7 @@ categories:
         type: consumable
         convertible: true
         instant_effect: star_wish
-        exclusive_group: fishing_wish
-        description: 星辉秘境专属道具。使用时指定品质，许愿一直保留，下一次咬钩必定为该品质。
+        description: 星辉秘境专属道具。使用时指定品质，许愿保留到下一竿并消耗，有 50% 概率钓到该品质；可与锦鲤许愿签同时使用。
 
   treasures:
     name: "💎 钓点藏品"

@@ -32,10 +32,20 @@ import {
   FIGHT_ESCAPE_SETTLEMENT_OPTIONS,
   FishingSessionStore,
   FISHING_PHASE,
+  parseCollectorAsk,
   parseFishingAction,
   resolveBlindReel,
   shouldRecordFishEncounter,
 } from "../lib/fishing/session.js";
+import {
+  COLLECTOR_MAX_REJECTIONS,
+  COLLECTOR_TIMEOUT_MS,
+  COLLECTOR_WALKAWAY_MULTIPLIER,
+  canMeetCollector,
+  createCollectorDeal,
+  resolveCollectorCounter,
+  rollCollectorEncounter,
+} from "../lib/fishing/collector.js";
 import {
   BOSS_ATTACK_INTERVAL_MS,
   BOSS_PLAYER_ATTACK_COOLDOWN_MS,
@@ -91,6 +101,7 @@ import {
   isPerfectCatch,
   resolveBossAttack,
   resolveKoiWishShiny,
+  rollWishTrigger,
   rollFishExp,
   rollFishingBiteWaitMs,
   rollBossPlayerDamage,
@@ -147,6 +158,13 @@ function getDexProgress(fishingManager, userId, settleResult) {
     logger.warn(`[钓鱼] 统计图鉴进度失败: ${err.message}`);
     return null;
   }
+}
+
+// 收藏家拒绝还价时的台词，三档语气对应报价超出他心里价位的远近。
+function formatCollectorReject(ask, hint) {
+  if (hint === "想得美") return `「${ask}？想得美！」`;
+  if (hint === "太贵了") return `「${ask}？太贵了。」`;
+  return `「${ask}……就差一点，再让让。」`;
 }
 
 // 渔获消息统一尾部：完美收竿提示 + 经验数值 + 升级提示 + 图鉴新收录提示
@@ -932,14 +950,16 @@ export default class Fishing extends plugin {
       // 记录本竿是否累加过诅咒，便于启动失败时回滚这一层。
       state.curseAccrued = curseAccrued > 0;
 
-      // 星愿一次性生效：抛竿即消耗所选品质；启动失败会在 catch 中原样退还。
+      // 星愿与锦鲤签抛竿即消耗，各自独立 50% 应验；启动失败会在 catch 中原样退还（下一竿重新判定）。
       const storedWish = fishingManager.consumeStarWish(userId);
-      const wishRarity = RARITY_CONFIG[storedWish] ? storedWish : null;
-      state.wishConsumed = Boolean(wishRarity);
-      state.wishRarity = wishRarity;
+      const storedWishRarity = RARITY_CONFIG[storedWish] ? storedWish : null;
+      state.wishConsumed = Boolean(storedWishRarity);
+      state.wishRarity = storedWishRarity;
+      const wishRarity = storedWishRarity && rollWishTrigger() ? storedWishRarity : null;
       // 在异步选鱼前一并记录许愿签，途中新许的愿留给下一竿。
       const koiWishConsumed = fishingManager.consumeKoiWish(userId);
       state.koiWishConsumed = koiWishConsumed;
+      const koiWishTriggered = koiWishConsumed && rollWishTrigger();
 
       // 雾灯只改本人选鱼用的天气，不影响全局天气播报
       const effectiveWeather = buffFlags.hasFogLamp ? "雾" : pondWeather.name;
@@ -979,8 +999,8 @@ export default class Fishing extends plugin {
           Math.round(selectedFish.difficulty * environment.difficultyMultiplier),
         );
       }
-      // 许愿签由本次咬钩无条件消耗；只有垃圾至传说的非首领鱼会被强制为异色。
-      const shinyResult = resolveKoiWishShiny(selectedFish, koiWishConsumed);
+      // 许愿签应验时，只有垃圾至传说的非首领鱼会被强制为异色。
+      const shinyResult = resolveKoiWishShiny(selectedFish, koiWishTriggered);
       selectedFish.isShiny = shinyResult.isShiny;
       state.koiWishApplied = shinyResult.koiWishApplied;
       if (selectedFish.isShiny) {
@@ -1003,7 +1023,9 @@ export default class Fishing extends plugin {
         buffFlags.hasMonsterBait
           ? "\n🩸 怪物诱饵生效中"
           : "",
-        koiWishConsumed ? "\n🎏 锦鲤许愿签生效中" : "",
+        koiWishConsumed
+          ? (koiWishTriggered ? "\n🎏 锦鲤显灵！常规渔获必定异色" : "\n🎏 锦鲤许愿签没有回应……")
+          : "",
         buffFlags.hasRiverBless ? "\n🌊 河神注视着你的鱼线" : "",
         buffFlags.hasDoubleCoin ? "\n💰 双倍金币卡生效中" : "",
         buffFlags.wealthBonus > 0 ? "\n🧧 财神生效中" : "",
@@ -1028,7 +1050,9 @@ export default class Fishing extends plugin {
         nightmareStatus.deepPressureLayers > 0
           ? `\n🔔 ${nightmareStatus.deepPressureLayers} 层深压回响生效中`
           : "",
-        wishRarity ? `\n🌠 星愿闪耀！这一竿将迎来【${wishRarity}】品质！` : "",
+        storedWishRarity
+          ? (wishRarity ? `\n🌠 星愿应验！这一竿将迎来【${wishRarity}】品质！` : `\n🌠 星愿瓶没有回应，这一竿照常……`)
+          : "",
       ].join("");
 
       Object.assign(state, {
@@ -1417,6 +1441,11 @@ export default class Fishing extends plugin {
       const fishingManager = new FishingManager(groupId);
       const rodMastery = fishingManager.getRodMastery(userId, rodConfig.id);
       const fishDifficulty = fish.difficulty;
+
+    if (state.phase === FISHING_PHASE.collector) {
+      await this.handleCollectorAction(e, state, fishingManager, action, msg);
+      return;
+    }
 
     if (state.phase === FISHING_PHASE.weightCheck) {
       if (action === FISHING_ACTION.abandon) {
@@ -2224,6 +2253,11 @@ export default class Fishing extends plugin {
     if (fishingSessions.get(stateKey) !== state || state.settled) return false;
     if ([FISHING_PHASE.encounterPreparing, FISHING_PHASE.encounter].includes(state.phase) && !state.encounterResult?.success) return false;
 
+    // 稀有及以上的普通渔获有概率碰上收藏家：先谈价，谈完（成交、走人或超时）再回到这里结算。
+    if (!state.collector && canMeetCollector(fish, RARITY_CONFIG[fish.rarity]?.level) && rollCollectorEncounter()) {
+      if (await this.startCollectorDeal(e, state, fishingManager)) return true;
+    }
+
     if (!fishingSessions.beginSettlement(stateKey, state.id)) return false;
     this.finish("handleFishing", true);
 
@@ -2381,30 +2415,14 @@ export default class Fishing extends plugin {
         return true;
       }
 
-      // 首领金币只由自身重量偏差决定；普通渔获继续走完整收益加成链。
-      const price = bossVictory
-        ? bossReward.earnings
-        : await calculateFishPrice(
-          fish,
-          fishingManager,
-          state.environment?.priceMultiplier || 1,
-          state.locationId,
-        );
-
-      const buffMultiplier = bossVictory
-        ? 1
-        : await this.getFishSellBuffMultiplier(groupId, userId, state);
-      const merchantMultiplier = bossVictory
-        ? 1
-        : fishingManager.getMerchantCoinMultiplier(userId);
-      // 首领的异色倍率已在独立奖励包中计算，普通渔获在这里计算。
-      const shinyMultiplier = bossVictory || !isShiny ? 1 : SHINY_PRICE_MULTIPLIER;
-      // 普通有价鱼及垃圾享受财神加钱，零价值垃圾同样参与后续金币倍率。
-      const wealthBonus = !bossVictory && !fish.isTorpedo &&
-        (fish.rarity === "垃圾" || (fish.base_price > 0 && price > 0))
-        ? (state.wealthBonus || 0) : 0;
-      // 异色属于鱼本身的价格，先乘异色再加财神，财神金额不吃异色倍率。
-      const finalPrice = applyEncounterReward(Math.round((price * shinyMultiplier + wealthBonus) * buffMultiplier * merchantMultiplier), encounterMultiplier);
+      // 首领金币只由自身重量偏差决定；普通渔获走完整收益加成链，碰上收藏家时沿用谈价前算好的那份。
+      const pricing = bossVictory
+        ? { buffMultiplier: 1, merchantMultiplier: 1, wealthBonus: 0, finalPrice: applyEncounterReward(Math.round(bossReward.earnings), 1) }
+        : state.coinPricing || await this.computeCoinCatchPrice(e, state, fishingManager);
+      const { buffMultiplier, merchantMultiplier, wealthBonus } = pricing;
+      const collectorDeal = bossVictory ? null : state.collectorDeal || null;
+      const finalPrice = collectorDeal ? collectorDeal.amount : pricing.finalPrice;
+      const collectorTag = !collectorDeal ? "" : collectorDeal.outcome === "walkaway" ? "（鱼贩压价）" : "（收藏家）";
 
       const bossTier = bossVictory ? getBossChallengeTierOfFish(fish) : null;
       const bossTierTag = bossTier?.level > 0 ? `（${bossTier.name}）` : "";
@@ -2413,7 +2431,7 @@ export default class Fishing extends plugin {
         fishId: fish.id,
         earnings: finalPrice,
         rodId: rodConfig.id,
-        note: `钓鱼出售 ${isShiny ? "异色·" : ""}${fish.name}${bossTierTag}`,
+        note: `钓鱼出售 ${isShiny ? "异色·" : ""}${fish.name}${bossTierTag}${collectorTag}`,
         expGain,
         weight: fish.actualWeight,
         shiny: isShiny,
@@ -2468,6 +2486,13 @@ export default class Fishing extends plugin {
         ? `${bossCoinStolen > 0 ? `💸 本场被摸走 ${bossCoinStolen} 樱花币\n` : ""}🗝️ 当地宝箱：【${rewardChest?.name || settleResult.rewardItemId}】×${settleResult.rewardItemCount} 已放入背包\n${tierClearMsg}`
         : "";
 
+      const collectorMsg = !collectorDeal ? ""
+        : collectorDeal.outcome === "walkaway"
+          ? `💢 ${formatCollectorReject(collectorDeal.ask, collectorDeal.hint)}收藏家拂袖而去，鱼只能卖给鱼贩：${finalPrice}（原价 ${pricing.finalPrice}）\n`
+          : collectorDeal.outcome === "timeout"
+            ? `🎩 你没吭声，收藏家按开价买走了：${finalPrice}（鱼贩价 ${pricing.finalPrice}）\n`
+            : `🎩 卖给了收藏家：${finalPrice}（鱼贩价 ${pricing.finalPrice}）\n`;
+
       const debtPenaltyMsg = settleResult.markDeducted > 0
         ? `🩸 亡者抽成先拿走 ${settleResult.markDeducted}：${settleResult.grossEarnings} → ${settleResult.earningsAfterMark}\n`
         : "";
@@ -2497,6 +2522,7 @@ export default class Fishing extends plugin {
         merchantMsg,
         encounterMsg,
         bossRewardMsg,
+        collectorMsg,
         debtPenaltyMsg,
         debtMsg,
         `${earningsMsg}${formatCatchTail(expGain, isPerfect, settleResult, dexProgress)}`,
@@ -2515,6 +2541,127 @@ export default class Fishing extends plugin {
       } finally {
         if (state.cleanup) state.cleanup();
       }
+    }
+  }
+
+  // 普通渔获卖给鱼贩的全部金额：鱼价 ×异色 + 财神，再乘金币卡/怪物诱饵、商人与遭遇倍率。
+  async computeCoinCatchPrice(e, state, fishingManager) {
+    const { fish } = state;
+    const price = await calculateFishPrice(
+      fish,
+      fishingManager,
+      state.environment?.priceMultiplier || 1,
+      state.locationId,
+    );
+    const buffMultiplier = await this.getFishSellBuffMultiplier(e.group_id, e.user_id, state);
+    const merchantMultiplier = fishingManager.getMerchantCoinMultiplier(e.user_id);
+    const shinyMultiplier = fish.isShiny ? SHINY_PRICE_MULTIPLIER : 1;
+    // 普通有价鱼及垃圾享受财神加钱，零价值垃圾同样参与后续金币倍率。
+    const wealthBonus = !fish.isTorpedo && (fish.rarity === "垃圾" || (fish.base_price > 0 && price > 0))
+      ? (state.wealthBonus || 0) : 0;
+    const encounterMultiplier = state.encounterResult?.success ? state.encounterResult.multiplier : 1;
+    // 异色属于鱼本身的价格，先乘异色再加财神，财神金额不吃异色倍率。
+    const finalPrice = applyEncounterReward(
+      Math.round((price * shinyMultiplier + wealthBonus) * buffMultiplier * merchantMultiplier),
+      encounterMultiplier,
+    );
+    return { buffMultiplier, merchantMultiplier, wealthBonus, finalPrice };
+  }
+
+  // 鱼已到手但不结算：停掉钓鱼阶段的计时器，报出收藏家的开价，等玩家回复。
+  async startCollectorDeal(e, state, fishingManager) {
+    const stateKey = this.buildFishingStateKey(e.group_id, e.user_id);
+    const pricing = await this.computeCoinCatchPrice(e, state, fishingManager);
+    if (fishingSessions.get(stateKey) !== state || state.settled || !(pricing.finalPrice > 0)) return false;
+
+    for (const timerName of ["waitingTimer", "totalTimer", "confirmTimer", "fishStateTimer", "bossAttackTimer", "encounterTimer"]) {
+      if (state[timerName]) clearTimeout(state[timerName]);
+      state[timerName] = null;
+    }
+    state.coinPricing = pricing;
+    state.collector = createCollectorDeal(pricing.finalPrice);
+    state.phase = FISHING_PHASE.collector;
+
+    const { fish } = state;
+    const rarity = RARITY_CONFIG[fish.rarity];
+    const deal = state.collector;
+    try {
+      await e.reply(
+        `🎩 刚把【${fish.isShiny ? "🌈异色·" : ""}${fish.name}】拖上岸，一位收藏家就凑了过来。\n` +
+        `📊 ${rarity.color}${fish.rarity}｜⚖️ 重量 ${fish.actualWeight}\n` +
+        `🐟 鱼贩收购价：${deal.marketPrice} 樱花币\n` +
+        `💬「这条嘛……${deal.offer} 樱花币，卖给我吧。」\n` +
+        `📝 回复「成交」，或「还价 金额」。喊价超过他心里的价位会被拒，被拒 ${COLLECTOR_MAX_REJECTIONS} 次他就走，` +
+        `鱼只能按鱼贩价 ${Math.round(COLLECTOR_WALKAWAY_MULTIPLIER * 10)} 折卖掉。\n` +
+        `⏰ ${COLLECTOR_TIMEOUT_MS / 1000} 秒不回，按他的开价成交。`,
+      );
+    } catch (err) {
+      // 开价没发出去就不谈了，按鱼贩价正常结算。
+      logger.warn(`[钓鱼] 收藏家开价发送失败，按鱼贩价结算: ${err.message}`);
+      return false;
+    }
+    this.armCollectorTimer(e, state);
+    return true;
+  }
+
+  armCollectorTimer(e, state) {
+    const stateKey = this.buildFishingStateKey(e.group_id, e.user_id);
+    if (state.confirmTimer) clearTimeout(state.confirmTimer);
+    this.setContext("handleFishing", true, Math.ceil(COLLECTOR_TIMEOUT_MS / 1000) + 5);
+    state.confirmTimer = setTimeout(() => {
+      void eventStorage.run(e, () => this.handleCollectorTimeout(e, stateKey, state.id));
+    }, COLLECTOR_TIMEOUT_MS);
+  }
+
+  async handleCollectorAction(e, state, fishingManager, action, msg) {
+    const deal = state.collector;
+    if (action === FISHING_ACTION.acceptOffer) {
+      return this.closeCollectorDeal(e, state, fishingManager, { outcome: "accepted", amount: deal.offer });
+    }
+    const ask = parseCollectorAsk(msg);
+    const result = resolveCollectorCounter(deal, ask);
+    if (result.outcome === "invalid") return false;
+    if (result.outcome === "accepted" || result.outcome === "walkaway") {
+      return this.closeCollectorDeal(e, state, fishingManager, { ...result, ask });
+    }
+    deal.rejections = result.rejections;
+    await e.reply(
+      `💬 ${formatCollectorReject(ask, result.hint)}他还是只出 ${deal.offer} 樱花币。\n` +
+      `⚠️ 再被拒 ${result.remaining} 次他就走了。回复「成交」或继续「还价 金额」，` +
+      `${COLLECTOR_TIMEOUT_MS / 1000} 秒不回按 ${deal.offer} 成交。`,
+    );
+    this.armCollectorTimer(e, state);
+    return true;
+  }
+
+  closeCollectorDeal(e, state, fishingManager, deal) {
+    if (state.confirmTimer) clearTimeout(state.confirmTimer);
+    state.confirmTimer = null;
+    state.collectorDeal = deal;
+    return this.finishSuccess(e, state, fishingManager);
+  }
+
+  async handleCollectorTimeout(e, stateKey, sessionId) {
+    const state = fishingSessions.get(stateKey);
+    if (!state || state.id !== sessionId || state.phase !== FISHING_PHASE.collector) return false;
+    if (!fishingSessions.claimAction(stateKey, sessionId)) {
+      // 正赶上在处理玩家刚发的还价，稍后再看。
+      state.confirmTimer = setTimeout(() => {
+        void eventStorage.run(e, () => this.handleCollectorTimeout(e, stateKey, sessionId));
+      }, 1000);
+      return false;
+    }
+    try {
+      state.confirmTimer = null;
+      return await this.closeCollectorDeal(e, state, new FishingManager(e.group_id), {
+        outcome: "timeout",
+        amount: state.collector.offer,
+      });
+    } catch (err) {
+      logger.error(`[钓鱼] 收藏家超时成交失败: ${err.stack || err}`);
+      return false;
+    } finally {
+      fishingSessions.releaseAction(stateKey, sessionId);
     }
   }
 
@@ -2865,13 +3012,13 @@ export default class Fishing extends plugin {
       ? { name: "雾（雾灯）", emoji: WEATHER_CONFIG["雾"].emoji }
       : weather;
 
-    // 两种许愿都没有时限，挂着就一直等下一次咬钩，只需判断是否存在。
+    // 两种许愿都没有时限，挂着就一直等下一竿，可以同时存在。
     const { koiWish, starWish: wishRarity } = fishingManager.getPendingWishes(userId);
     if (koiWish) {
       effects.push({
         icon: "🎏",
         name: "锦鲤许愿",
-        detail: "下次咬钩消耗，常规渔获必定异色",
+        detail: "下一竿消耗，50% 让常规渔获异色",
         tone: "positive",
       });
     }
@@ -2879,7 +3026,7 @@ export default class Fishing extends plugin {
       effects.push({
         icon: "🌠",
         name: "星愿",
-        detail: `下一次咬钩指定为${wishRarity}`,
+        detail: `下一竿消耗，50% 指定为${wishRarity}`,
         tone: "positive",
       });
     }
