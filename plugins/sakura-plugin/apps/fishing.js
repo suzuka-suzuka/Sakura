@@ -38,11 +38,11 @@ import {
   shouldRecordFishEncounter,
 } from "../lib/fishing/session.js";
 import {
-  COLLECTOR_MAX_REJECTIONS,
   COLLECTOR_TIMEOUT_MS,
-  COLLECTOR_WALKAWAY_MULTIPLIER,
   canMeetCollector,
   createCollectorDeal,
+  getCollectorPersonality,
+  isCollectorPriceEnough,
   resolveCollectorCounter,
   rollCollectorEncounter,
 } from "../lib/fishing/collector.js";
@@ -2253,8 +2253,8 @@ export default class Fishing extends plugin {
     if (fishingSessions.get(stateKey) !== state || state.settled) return false;
     if ([FISHING_PHASE.encounterPreparing, FISHING_PHASE.encounter].includes(state.phase) && !state.encounterResult?.success) return false;
 
-    // 稀有及以上的普通渔获有概率碰上收藏家：先谈价，谈完（成交、走人或超时）再回到这里结算。
-    if (!state.collector && canMeetCollector(fish, RARITY_CONFIG[fish.rarity]?.level) && rollCollectorEncounter()) {
+    // 鱼贩价达到 200 的普通渔获有概率碰上收藏家：先谈价，谈完（成交、走人或超时）再回到这里结算。
+    if (!state.collector && canMeetCollector(fish) && rollCollectorEncounter()) {
       if (await this.startCollectorDeal(e, state, fishingManager)) return true;
     }
 
@@ -2486,12 +2486,16 @@ export default class Fishing extends plugin {
         ? `${bossCoinStolen > 0 ? `💸 本场被摸走 ${bossCoinStolen} 樱花币\n` : ""}🗝️ 当地宝箱：【${rewardChest?.name || settleResult.rewardItemId}】×${settleResult.rewardItemCount} 已放入背包\n${tierClearMsg}`
         : "";
 
-      const collectorMsg = !collectorDeal ? ""
+      // 谈价结果单独发一条，渔获卡片里只留最终价值；谈完才揭晓他是哪种性格。
+      const collectorOutcomeMsg = !collectorDeal ? ""
         : collectorDeal.outcome === "walkaway"
-          ? `💢 ${formatCollectorReject(collectorDeal.ask, collectorDeal.hint)}收藏家拂袖而去，鱼只能卖给鱼贩：${finalPrice}（原价 ${pricing.finalPrice}）\n`
+          ? `💢 ${formatCollectorReject(collectorDeal.ask, collectorDeal.hint)}收藏家拂袖而去，【${shinyNameTag}${fish.name}】只能压价卖给鱼贩：${finalPrice} 樱花币（原价 ${pricing.finalPrice}）`
           : collectorDeal.outcome === "timeout"
-            ? `🎩 你没吭声，收藏家按开价买走了：${finalPrice}（鱼贩价 ${pricing.finalPrice}）\n`
-            : `🎩 卖给了收藏家：${finalPrice}（鱼贩价 ${pricing.finalPrice}）\n`;
+            ? `🎩 你没吭声，收藏家按开价 ${finalPrice} 樱花币买走了【${shinyNameTag}${fish.name}】（鱼贩价 ${pricing.finalPrice}）`
+            : `🎩 成交！【${shinyNameTag}${fish.name}】卖给了收藏家：${finalPrice} 樱花币（鱼贩价 ${pricing.finalPrice}）`;
+      const collectorMsg = collectorOutcomeMsg
+        ? `${collectorOutcomeMsg}\n${getCollectorPersonality(state.collector?.personality).reveal}`
+        : "";
 
       const debtPenaltyMsg = settleResult.markDeducted > 0
         ? `🩸 亡者抽成先拿走 ${settleResult.markDeducted}：${settleResult.grossEarnings} → ${settleResult.earningsAfterMark}\n`
@@ -2522,11 +2526,17 @@ export default class Fishing extends plugin {
         merchantMsg,
         encounterMsg,
         bossRewardMsg,
-        collectorMsg,
         debtPenaltyMsg,
         debtMsg,
         `${earningsMsg}${formatCatchTail(expGain, isPerfect, settleResult, dexProgress)}`,
       ];
+      if (collectorMsg) {
+        try {
+          await e.reply(collectorMsg);
+        } catch (err) {
+          logger.warn(`[钓鱼] 收藏家结果发送失败: ${err.message}`);
+        }
+      }
       await e.reply(resultMsg);
       return true;
     } finally {
@@ -2572,13 +2582,15 @@ export default class Fishing extends plugin {
   async startCollectorDeal(e, state, fishingManager) {
     const stateKey = this.buildFishingStateKey(e.group_id, e.user_id);
     const pricing = await this.computeCoinCatchPrice(e, state, fishingManager);
-    if (fishingSessions.get(stateKey) !== state || state.settled || !(pricing.finalPrice > 0)) return false;
+    if (fishingSessions.get(stateKey) !== state || state.settled) return false;
+    // 价格不够就照常结算，算好的价格留给结算沿用。
+    state.coinPricing = pricing;
+    if (!isCollectorPriceEnough(pricing.finalPrice)) return false;
 
     for (const timerName of ["waitingTimer", "totalTimer", "confirmTimer", "fishStateTimer", "bossAttackTimer", "encounterTimer"]) {
       if (state[timerName]) clearTimeout(state[timerName]);
       state[timerName] = null;
     }
-    state.coinPricing = pricing;
     state.collector = createCollectorDeal(pricing.finalPrice);
     state.phase = FISHING_PHASE.collector;
 
@@ -2589,10 +2601,8 @@ export default class Fishing extends plugin {
       await e.reply(
         `🎩 刚把【${fish.isShiny ? "🌈异色·" : ""}${fish.name}】拖上岸，一位收藏家就凑了过来。\n` +
         `📊 ${rarity.color}${fish.rarity}｜⚖️ 重量 ${fish.actualWeight}\n` +
-        `🐟 鱼贩收购价：${deal.marketPrice} 樱花币\n` +
-        `💬「这条嘛……${deal.offer} 樱花币，卖给我吧。」\n` +
-        `📝 回复「成交」，或「还价 金额」。喊价超过他心里的价位会被拒，被拒 ${COLLECTOR_MAX_REJECTIONS} 次他就走，` +
-        `鱼只能按鱼贩价 ${Math.round(COLLECTOR_WALKAWAY_MULTIPLIER * 10)} 折卖掉。\n` +
+        `💬「${deal.line}」\n` +
+        `📝 回复「成交」，或「还价 金额」。\n` +
         `⏰ ${COLLECTOR_TIMEOUT_MS / 1000} 秒不回，按他的开价成交。`,
       );
     } catch (err) {
