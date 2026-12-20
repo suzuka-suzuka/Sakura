@@ -179,6 +179,95 @@ class DB {
       CREATE INDEX IF NOT EXISTS idx_fishing_attempts_created_at
       ON fishing_attempts (created_at);
 
+      -- 群共享剧情、巨兽和限量事件。身份、投票和贡献按成员分开存，退群时可以逐人清除。
+      CREATE TABLE IF NOT EXISTS fishing_waters (
+        group_id TEXT NOT NULL PRIMARY KEY,
+        story TEXT NOT NULL DEFAULT '{}',
+        raid TEXT NOT NULL DEFAULT '{}',
+        incidents TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE TABLE IF NOT EXISTS fishing_explorers (
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        profile TEXT NOT NULL DEFAULT '{}',
+        vote_round INTEGER DEFAULT 0,
+        vote TEXT,
+        PRIMARY KEY (group_id, user_id)
+      );
+      CREATE TABLE IF NOT EXISTS fishing_crew (
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        actor TEXT NOT NULL DEFAULT '',
+        voyage INTEGER NOT NULL,
+        energy INTEGER NOT NULL DEFAULT 0,
+        contribution INTEGER NOT NULL DEFAULT 0,
+        support INTEGER NOT NULL DEFAULT 0,
+        last_action INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (group_id, user_id)
+      );
+
+      -- 每尾鱼只保留一个实体。待赎回、回游、临时留置、入缸之间原地转移，编号不变。
+      CREATE TABLE IF NOT EXISTS fishing_specimens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        target_user_id TEXT,
+        status TEXT NOT NULL,
+        fish_id TEXT NOT NULL,
+        nickname TEXT NOT NULL DEFAULT '',
+        weight REAL NOT NULL,
+        shiny INTEGER NOT NULL DEFAULT 0,
+        crown INTEGER NOT NULL DEFAULT 0,
+        location TEXT NOT NULL,
+        caught_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL DEFAULT 0,
+        cost INTEGER NOT NULL DEFAULT 0,
+        session_id TEXT,
+        origin TEXT NOT NULL DEFAULT '{}',
+        growth INTEGER NOT NULL DEFAULT 0,
+        fed_at INTEGER NOT NULL DEFAULT 0,
+        trips INTEGER NOT NULL DEFAULT 0,
+        specimen INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_fishing_specimens_offer
+      ON fishing_specimens (group_id, user_id) WHERE status = 'offer';
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_fishing_specimens_visitor
+      ON fishing_specimens (group_id, target_user_id) WHERE status = 'visitor';
+      CREATE INDEX IF NOT EXISTS idx_fishing_specimens_owner
+      ON fishing_specimens (group_id, user_id, status, id);
+      CREATE INDEX IF NOT EXISTS idx_fishing_specimens_pool
+      ON fishing_specimens (group_id, status, updated_at);
+      CREATE TABLE IF NOT EXISTS fishing_journey (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        actor TEXT NOT NULL DEFAULT '',
+        fish_no INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        location TEXT NOT NULL,
+        weight REAL NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_fishing_journey_history
+      ON fishing_journey (group_id, fish_no, id);
+      CREATE INDEX IF NOT EXISTS idx_fishing_journey_user
+      ON fishing_journey (group_id, user_id, action, fish_no);
+      CREATE TRIGGER IF NOT EXISTS fishing_specimens_cleanup AFTER DELETE ON fishing_specimens
+      BEGIN
+        DELETE FROM fishing_journey WHERE group_id = OLD.group_id AND fish_no = OLD.id;
+      END;
+      -- 定时清理和玩家指令都可能触发到期回水。与状态变化一起记一笔，时间按原截止点计算。
+      CREATE TRIGGER IF NOT EXISTS fishing_specimens_auto_return AFTER UPDATE OF status ON fishing_specimens
+      WHEN OLD.status = 'visitor' AND NEW.status = 'pool' AND OLD.target_user_id IS NOT NULL
+        AND NEW.updated_at >= OLD.expires_at
+      BEGIN
+        INSERT INTO fishing_journey (group_id, user_id, actor, fish_no, action, location, weight, created_at)
+        SELECT group_id, user_id, actor, fish_no, '自动回水', OLD.location, OLD.weight, OLD.expires_at
+        FROM fishing_journey WHERE group_id = OLD.group_id AND fish_no = OLD.id
+          AND user_id = OLD.target_user_id AND action = '相遇' ORDER BY id DESC LIMIT 1;
+      END;
+
       CREATE TABLE IF NOT EXISTS rod_stats (
         group_id TEXT NOT NULL,
         user_id TEXT NOT NULL,

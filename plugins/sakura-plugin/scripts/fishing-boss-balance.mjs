@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import yaml from "js-yaml";
+import { FERRY_FISH } from "../lib/fishing/waters/catalog.js";
 import {
   BOSS_ATTACK_INTERVAL_MS, BOSS_PLAYER_ATTACK_COOLDOWN_MS,
   FISH_FIGHT_STATE, SHINY_DIFFICULTY_MULTIPLIER,
@@ -20,7 +21,7 @@ export function createSeededRandom(seed) {
 
 export function simulateBossBattle({
   boss, rod, lineCapacity = 210, mastery = 0, durabilityRatio = 1,
-  actionIntervalMs = 1000, coinBalance = 1000, shiny = false,
+  actionIntervalMs = 1000, coinBalance = 1000, shiny = false, dawn = false,
   strategy = "adaptive", random = Math.random,
   // 验收可分别固定压力、伤害与状态随机源，默认仍共享同一条随机序列。
   pressureRandom = random, playerDamageRandom = random, weightRandom = random,
@@ -87,7 +88,9 @@ export function simulateBossBattle({
     const pull = effects("pull");
     const loosen = effects("loosen");
     const imminentHit = hp > 0 && nextBossAt <= nextActionAt;
-    const tensionGain = imminentHit && boss.boss_mechanic.type === "tension_surge" ? boss.boss_mechanic.amount : 0;
+    const tensionGain = imminentHit ? resolveBossAttack(boss, () => 0, {
+      tension: tension + pull.tensionEffect, distance, attackRound: attacks + 1, coinBalance: coins,
+    }).tensionGain : 0;
     // 仅使用玩家可见的状态：优先避开即将到来的张力崩断，锯鲨命中前主动卸力。
     const canLoosen = distance + loosen.distanceEffect < 100;
     const sharkHit = boss.boss_mechanic.type === "tension_rod_damage" && imminentHit && canLoosen
@@ -98,19 +101,24 @@ export function simulateBossBattle({
       tension + tensionGain >= 95 ||
       (canReduceRodDamage && currentRodDurability <= sharkHit)
     );
-    // 鲤王反击前若一次拉距即可进入低伤区，优先拉；其他时候仍优先冷却完成的攻击。
-    const approach = strategy === "adaptive" && boss.boss_mechanic.type === "distance_damage" && imminentHit &&
-      distance > boss.boss_mechanic.near_distance && distance - pull.distanceEffect <= boss.boss_mechanic.near_distance &&
-      tension + pull.tensionEffect < 90;
+    // 玩家与首领均为 5 秒冷却。鲤王只按距离增伤，在安全范围内尽早进入近岸低伤区。
+    const closing = strategy === "adaptive" && boss.boss_mechanic.type === "distance_damage" &&
+      hp > 0 && distance > boss.boss_mechanic.near_distance;
+    const approach = closing && imminentHit && distance - pull.distanceEffect <= boss.boss_mechanic.near_distance &&
+      tension + pull.tensionEffect < 100;
     if (!defend && !approach && hp > 0 && now - lastAttackAt >= BOSS_PLAYER_ATTACK_COOLDOWN_MS) {
-      hp = Math.max(0, hp - rollBossPlayerDamage(control(), playerDamageRandom));
+      hp = Math.max(0, hp - rollBossPlayerDamage(control(), playerDamageRandom, { dawn }));
       lastAttackAt = now;
       if (hp <= 0) nextBossAt = Infinity;
       if (hp <= 0 && distance <= 0) return result("win", now);
       continue;
     }
-    const shouldLoosen = defend || (strategy === "adaptive" && canReduceRodDamage) ||
-      (!approach && canLoosen && tension + pull.tensionEffect + tensionGain >= 88);
+    // 锯鲨皇蓄力时按当前卸力幅度预留操作次数，临到命中才「溜」往往回不到低伤区。
+    const movesLeft = Math.max(0, Math.ceil((nextBossAt - nextActionAt) / actionIntervalMs));
+    const evadeSaw = strategy === "adaptive" && boss.boss_mechanic.type === "tension_rod_damage" &&
+      hp > 0 && canLoosen && tension + pull.tensionEffect >= boss.boss_mechanic.mid_tension + movesLeft * loosen.tensionEffect;
+    const shouldLoosen = defend || evadeSaw ||
+      (!approach && canLoosen && tension + pull.tensionEffect + tensionGain >= (closing ? 100 : 88));
     if (shouldLoosen) {
       tension = Math.max(0, tension - loosen.tensionEffect);
       distance += loosen.distanceEffect;
@@ -160,7 +168,7 @@ const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 export function readBossBalanceInputs() {
   const fish = JSON.parse(fs.readFileSync(path.join(pluginRoot, "resources/fish/fish.json"), "utf8"));
   const shop = yaml.load(fs.readFileSync(path.join(pluginRoot, "resources/economy/shop.yaml"), "utf8"));
-  return { bosses: fish.filter(f => f.is_boss), rods: shop.categories.rods.items, lineCapacity: shop.categories.lines.items.find(x => x.id === "line_mythril").capacity };
+  return { bosses: [...fish, ...FERRY_FISH].filter(f => f.is_boss), rods: shop.categories.rods.items, lineCapacity: shop.categories.lines.items.find(x => x.id === "line_mythril").capacity };
 }
 
 // 有限边界集合：最大鱼重、最大合法压力、伤害两端、全部七次状态选择组合，
@@ -220,6 +228,7 @@ export function createBossBalanceMatrix({ iterations = 10000 } = {}) {
     { name: "传说满耐久_熟练0", mastery: 0 },
     { name: "传说满耐久_熟练10", mastery: 10 },
     { name: "传说满耐久_熟练20", mastery: 20 },
+    { name: "传说满耐久_熟练20_破晓", mastery: 20, dawn: true },
     { name: "传说满耐久_熟练40", mastery: 40 },
     { name: "传说满耐久_熟练80", mastery: 80 },
     { name: "传说90%耐久_熟练20", mastery: 20, durabilityRatio: 0.9 },

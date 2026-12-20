@@ -7,7 +7,7 @@ function escapeHtml(value) {
   })[character]);
 }
 
-export function buildFishingLocationHtml({ currentId, unlocks, dexProgress, fontData = "" }) {
+export function buildFishingLocationHtml({ currentId, unlocks, dexProgress, fontData = "", ferryOpen = false }) {
   const statuses = new Map(unlocks.map(status => [status.locationId, status]));
   const progressByLocation = new Map(dexProgress.map(progress => [progress.locationId, progress]));
   const rows = Object.entries(FISHING_LOCATIONS).map(([id, location]) => {
@@ -35,7 +35,12 @@ ${fontData ? `@font-face{font-family:LocationCard;src:url(data:font/ttf;base64,$
 footer{margin-top:25px;padding-top:20px;border-top:1px solid #eadde3}footer p{margin:0;font-size:18px;line-height:1.5;color:#806575}.command{margin-top:10px;font-size:23px;color:#654756}.command strong{font-weight:700}
 </style></head><body><main class="card">
 <header><h1>钓点一览</h1><p>每个钓点收录 ${FISHING_LOCATION_UNLOCK_COUNT} 种专属鱼，解锁下一站</p></header>
-<div class="locations">${rows}</div>
+<div class="locations">${rows}
+<section class="location ${currentId === "ferry" ? "current" : ferryOpen ? "available" : "locked"}">
+  <div class="icon">🕯️</div>
+  <div class="info"><h2>无灯渡</h2><p>${ferryOpen ? "隐藏水域 · #海域图鉴" : "完成「第七个倒影」 · #水域怪谈"}</p></div>
+  <span class="status">${currentId === "ferry" ? "当前" : ferryOpen ? "已解锁" : "未解锁"}</span>
+</section></div>
 <footer><p>仅计成功收录 · 含跨钓点鱼 · 通用鱼不计</p><div class="command">切换：<strong>#前往钓点 钓点名</strong></div></footer>
 </main></body></html>`;
 }

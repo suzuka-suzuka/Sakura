@@ -8,6 +8,8 @@ import {
 
 import { FORTUNE_BAG_OWNER_EXP } from "../economy/fortuneBagRules.js";
 import { getGroupRecordHolder } from "./records.js";
+import { settleWaters } from "./waters/settlement.js";
+import { expireSpecimens } from "./waters/journey.js";
 
 function normalizeNonNegativeInteger(value) {
   const number = Number(value);
@@ -22,6 +24,7 @@ function normalizeWeight(value) {
 
 export default class FishingSettlementService {
   static cleanupAttempts(retentionDays = 2) {
+    expireSpecimens(db, Date.now());
     const days = Math.max(1, Number(retentionDays) || 2);
     const result = db.prepare(`
         DELETE FROM fishing_attempts
@@ -249,6 +252,7 @@ export default class FishingSettlementService {
     shiny = false,
     accrueGhostInterest = true,
     ghostLoanIssued = false,
+    waters = null,
   }) {
     const safeEarnings = normalizeNonNegativeInteger(earnings);
     const safeMastery = normalizeNonNegativeInteger(masteryGain);
@@ -280,7 +284,8 @@ export default class FishingSettlementService {
         shiny: Boolean(shiny),
       });
       const levelUp = this._grantExp(safeExpGain);
-      return { success: true, ...debtResult, levelUp, newlyRecorded, newlyShiny };
+      const watersMsg = success ? settleWaters(db, this.groupId, this.userId, sessionId, waters) : "";
+      return { success: true, ...debtResult, levelUp, newlyRecorded, newlyShiny, watersMsg };
     })();
   }
 
@@ -330,6 +335,7 @@ export default class FishingSettlementService {
     trackRecord = false,
     rewardItemId = null,
     rewardItemCount = 0,
+    waters = null,
   }) {
     const safeEarnings = normalizeNonNegativeInteger(earnings);
     const safeExpGain = normalizeNonNegativeInteger(expGain);
@@ -415,13 +421,14 @@ export default class FishingSettlementService {
         newlyShiny,
         newlyCrowned,
         groupRecord,
+        watersMsg: settleWaters(db, this.groupId, this.userId, sessionId, waters, debtResult.earnings),
         rewardItemId: safeRewardItemId,
         rewardItemCount: safeRewardItemCount,
       };
     })();
   }
 
-  settleInventoryCatch({ sessionId, fishId, rodId, expGain = 0, weight = 0 }) {
+  settleInventoryCatch({ sessionId, fishId, rodId, expGain = 0, weight = 0, waters = null }) {
     const safeExpGain = normalizeNonNegativeInteger(expGain);
     if (!sessionId || !fishId || safeExpGain == null) {
       return { success: false, reason: "invalid" };
@@ -455,7 +462,8 @@ export default class FishingSettlementService {
         weight,
       });
       const levelUp = this._grantExp(safeExpGain);
-      return { success: true, added: true, ...debtResult, levelUp, newlyRecorded, newlyShiny };
+      const watersMsg = settleWaters(db, this.groupId, this.userId, sessionId, waters);
+      return { success: true, added: true, ...debtResult, levelUp, newlyRecorded, newlyShiny, watersMsg };
     })();
   }
 }

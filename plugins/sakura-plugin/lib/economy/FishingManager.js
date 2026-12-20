@@ -22,6 +22,9 @@ import {
   TORPEDO_PRICE_BOOST_MULTIPLIER,
 } from "../fishing/rules.js";
 import { getLocationDexProgress } from "../fishing/fishData.js";
+import { hasFerry } from "../fishing/waters/catalog.js";
+import { resolveVote } from "../fishing/waters/story.js";
+import { withWaters } from "../fishing/waters/store.js";
 
 export default class FishingManager {
   constructor(groupId) {
@@ -120,7 +123,15 @@ export default class FishingManager {
 
   getFishingLocation(userId) {
     const userData = this.getUserData(userId);
+    if (userData.location === "ferry" && !this.ferryOpen(userId)) return "pond";
     return normalizeFishingLocation(userData.location);
+  }
+
+  ferryOpen(userId) {
+    return withWaters(db, { group_id: this.groupId, user_id: userId }, ctx => {
+      resolveVote(ctx);
+      return hasFerry(ctx.sea.story);
+    });
   }
 
   getLocationDexProgress(userId, locationIds = Object.keys(FISHING_LOCATIONS)) {
@@ -164,6 +175,7 @@ export default class FishingManager {
   }
 
   getFishingLocationUnlockStatus(userId, locationId) {
+    if (locationId === "ferry") return { locationId, unlocked: this.ferryOpen(userId) };
     if (!FISHING_LOCATIONS[locationId]) return null;
     return this.getFishingLocationUnlocks(userId)
       .find((entry) => entry.locationId === locationId);
@@ -1221,12 +1233,12 @@ export default class FishingManager {
         const availableBaits = this.getAllBaits()
           .filter((bait) => inventory[bait.id] > 0);
         const nextBait = availableBaits
-          .filter((bait) => !bait.boss_bait)
+          .filter((bait) => !bait.boss_bait && !bait.story_bait)
           .sort((a, b) => (a.price || 0) - (b.price || 0))[0]?.id || null;
         db.prepare(`
             UPDATE fishing_stats SET bait = ?
             WHERE group_id = ? AND user_id = ?
-        `).run(nextBait || availableBaits[0]?.id || null, this.groupId, userId);
+        `).run(nextBait || availableBaits.find(bait => !bait.story_bait)?.id || null, this.groupId, userId);
       }
       return true;
     });

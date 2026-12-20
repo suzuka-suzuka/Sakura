@@ -145,7 +145,15 @@ categories:
         type: consumable
         quality: 1
         boss_bait: true
-        description: 宝箱中偶尔出现的非卖品。在任意钓点使用，下一竿必定呼出当地首领。
+        description: 宝箱中偶尔出现的非卖品。下一竿呼出当地首领，无灯渡首领需先达成「第七人」结局。
+
+      - id: bait_dream
+        name: 眠潮饵
+        price: 0
+        type: consumable
+        quality: 4
+        story_bait: true
+        description: 「沉眠」结局的纪念鱼饵。同品质下，地方事件限定鱼和渡口鱼的出现权重变为三倍。可在渔具工坊制作。
 
   special_tools:
     name: "✨ 特殊道具"

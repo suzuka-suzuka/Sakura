@@ -1,5 +1,5 @@
 import db from "../Database.js";
-import { FISHING_LOCATIONS, normalizeFishingLocation } from "../fishing/rules.js";
+import { FISHING_DESTINATIONS, normalizeFishingLocation } from "../fishing/rules.js";
 import FishingSettlementService from "../fishing/SettlementService.js";
 import {
   FORTUNE_BAG_ITEM_ID,
@@ -30,7 +30,7 @@ export default class FortuneBagManager {
     }
     const text = image && !String(message || "").trim() ? "" : normalizeFortuneBagMessage(message);
     if (text === null) return { success: false, reason: "invalid_message" };
-    if (!FISHING_LOCATIONS[locationId]) return { success: false, reason: "invalid_location" };
+    if (!Object.hasOwn(FISHING_DESTINATIONS, locationId)) return { success: false, reason: "invalid_location" };
     return db.transaction(() => {
       const consumed = db.prepare(`
         UPDATE inventory SET count = count - 1
@@ -142,7 +142,7 @@ export default class FortuneBagManager {
           : bag.amount;
         if (!Number.isSafeInteger(nextAmount)) throw new Error("福袋金额超出整数范围");
         const ended = wealthTriggered;
-        const nextLocation = success && FISHING_LOCATIONS[locationId] ? locationId : bag.location;
+        const nextLocation = success && FISHING_DESTINATIONS[locationId] ? locationId : bag.location;
         db.prepare(`
           UPDATE pond_fortune_bags SET amount = ?, location = ?, status = ?,
             success_count = success_count + ?, total_paid = total_paid + ?,

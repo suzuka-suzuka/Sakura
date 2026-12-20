@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
 import { buildEncounterGuideHtml, FISHING_ENCOUNTER_GUIDE_FILE } from "../lib/fishing/encounterGuide.js";
 import { closeFishingEncounterBrowser, getEncounterFontData, renderFishingHtml } from "../lib/fishing/encounterImages.js";
+import { guidePanel } from "../lib/fishing/waters/panels.js";
+import { renderPanel } from "../lib/fishing/waters/cards.js";
 import {
+  BOSS_PLAYER_ATTACK_COOLDOWN_MS,
   FISHING_LOCATIONS,
   FISHING_LOCATION_UNLOCK_COUNT,
   GHOST_DEBT_INTEREST_RATE,
@@ -971,12 +974,12 @@ async function generateBossGuide() {
 
   drawSectionTitle(ctx, "从入场到胜利", 96, 565, WIDTH - 192, {
     color: PALETTE.red,
-    subtitle: "每个钓点各有一名当地首领",
+    subtitle: "六地与无灯渡各有一名首领",
   });
   const flowCards = [
     {
       title: "1 · 准备鱼饵",
-      text: "首领鱼饵为宝箱非卖品；装备后在任意已解锁钓点发送「#钓鱼」。",
+      text: "从宝箱获得首领鱼饵。无灯渡需先达成「第七人」结局。",
     },
     {
       title: "2 · 通过重量判定",
@@ -984,7 +987,7 @@ async function generateBossGuide() {
     },
     {
       title: "3 · 60 秒战斗",
-      text: "「拉」拉近距离并升张力；「溜」降张力但拉远；「攻」冷却 4 秒。",
+      text: `「拉」拉近距离并升张力，「溜」降张力但拉远。「攻」冷却 ${BOSS_PLAYER_ATTACK_COOLDOWN_MS / 1000} 秒。`,
     },
     {
       title: "4 · 双条件收尾",
@@ -1744,7 +1747,8 @@ async function generateEncounterGuide() {
 
 const encounterOnly = process.argv.includes("--encounter-only");
 const unlocksOnly = process.argv.includes("--unlocks-only");
-if (encounterOnly && unlocksOnly) throw new Error("--encounter-only 与 --unlocks-only 不能同时使用");
+const watersOnly = process.argv.includes("--waters-only");
+if ([encounterOnly, unlocksOnly, watersOnly].filter(Boolean).length > 1) throw new Error("只能指定一种单页生成选项");
 const obsoleteGuideImages = [
   "02-fish-location.jpg",
   "03-weather-multipliers.jpg",
@@ -1754,7 +1758,7 @@ const obsoleteGuideImages = [
   "07-location-unlocks.jpg",
   "08-dex-level-rewards.jpg",
 ];
-for (const filename of encounterOnly || unlocksOnly ? [] : obsoleteGuideImages) {
+for (const filename of encounterOnly || unlocksOnly || watersOnly ? [] : obsoleteGuideImages) {
   const obsoletePath = path.join(guideRoot, filename);
   if (!fs.existsSync(obsoletePath)) continue;
   fs.rmSync(obsoletePath);
@@ -1764,15 +1768,22 @@ for (const filename of encounterOnly || unlocksOnly ? [] : obsoleteGuideImages) 
 const outputs = [];
 if (unlocksOnly) {
   outputs.push(await generateUnlockGuide());
-} else if (!encounterOnly) {
-outputs.push(await generateTimeGuide());
-outputs.push(await generateLocationWeatherGuide());
-outputs.push(await generateUnlockGuide());
-outputs.push(await generateRewardsGuide());
+} else if (!encounterOnly && !watersOnly) {
+  outputs.push(await generateTimeGuide());
+  outputs.push(await generateLocationWeatherGuide());
+  outputs.push(await generateUnlockGuide());
+  outputs.push(await generateRewardsGuide());
 }
 if (!unlocksOnly) {
-  try { outputs.push(await generateEncounterGuide()); }
-  finally { await closeFishingEncounterBrowser(); }
+  try {
+    if (!watersOnly) outputs.push(await generateEncounterGuide());
+    if (!encounterOnly) {
+      const outputPath = path.join(guideRoot, "06-waters.jpg");
+      fs.writeFileSync(outputPath, await renderPanel(guidePanel()));
+      outputs.push(outputPath);
+      console.log(`generated ${path.relative(pluginRoot, outputPath)}`);
+    }
+  } finally { await closeFishingEncounterBrowser(); }
 }
 
 console.log(`done: ${outputs.length} fishing guide images`);

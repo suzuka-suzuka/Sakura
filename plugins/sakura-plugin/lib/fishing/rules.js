@@ -51,13 +51,18 @@ export const FISHING_LOCATIONS = Object.freeze({
   mystic: Object.freeze({ name: "星辉秘境", emoji: "✨", unlockLocation: "abyss", description: "现实之外的幻想水域，星光落进水里就活了过来。" }),
 });
 
+// 隐藏渡口不参与六地解锁、图鉴奖励和常规鱼池完整性校验。
+export const FISHING_DESTINATIONS = Object.freeze({
+  ...FISHING_LOCATIONS,
+  ferry: Object.freeze({ name: "无灯渡", emoji: "🕯️", description: "渡船没有船夫，水面上却多出一道倒影。达成「第七人」后可以用首领鱼饵挑战镜面鲛皇。" }),
+});
 export const DEFAULT_FISHING_LOCATION = "pond";
 export const BOSS_BAIT_ID = "bait_boss";
 export const BOSS_ATTACK_INTERVAL_MS = 5000;
 // 玩家「攻」指令的冷却时间为 5 秒。
 export const BOSS_PLAYER_ATTACK_COOLDOWN_MS = 5000;
 export const BOSS_FIGHT_TIMEOUT_MS = 60 * 1000;
-// 六名首领共用同一拉距门槛；为满传说竿、熟练20的战中损耗预留余量。
+// 所有首领共用同一拉距门槛；为满传说竿、熟练20的战中损耗预留余量。
 // 该基准必须通过全胜验收，强度差异由反击机制体现。
 export const BOSS_BASE_DIFFICULTY = 215;
 export const BOSS_PLAYER_CONTROL_DAMAGE_DIVISOR = 6;
@@ -79,6 +84,7 @@ export const BOSS_MECHANIC_TYPES = Object.freeze([
   "distance_damage",
   "steal_coins",
   "tension_surge",
+  "mirror_tide",
   "tension_rod_damage",
   "rod_crush",
   "regenerate",
@@ -184,7 +190,7 @@ export function isCrownWeight(fish, weight = fish?.actualWeight) {
 }
 
 export function getFishingLocationConfig(locationId) {
-  return FISHING_LOCATIONS[locationId] || null;
+  return FISHING_DESTINATIONS[locationId] || null;
 }
 
 function readEnvironmentNumber(config, key, fallback) {
@@ -200,7 +206,7 @@ export function getFishingEnvironmentModifiers(
 ) {
   const weather = WEATHER_CONFIG[weatherName] || WEATHER_CONFIG["多云"];
   return {
-    locationId: FISHING_LOCATIONS[locationId] ? locationId : DEFAULT_FISHING_LOCATION,
+    locationId: normalizeFishingLocation(locationId),
     weatherName: WEATHER_CONFIG[weatherName] ? weatherName : "多云",
     difficultyMultiplier: Math.max(0.1, readEnvironmentNumber(weather, "difficultyMultiplier", 1)),
     priceMultiplier: Math.max(0.1, readEnvironmentNumber(weather, "priceMultiplier", 1)),
@@ -259,10 +265,11 @@ export function selectBossFromData(
   };
 }
 
-export function rollBossPlayerDamage(effectiveControl, random = Math.random) {
+export function rollBossPlayerDamage(effectiveControl, random = Math.random, { dawn = false } = {}) {
   const control = Math.max(0, Number(effectiveControl) || 0);
   const roll = Math.max(0, Math.min(0.999999999999, Number(random()) || 0));
-  return Math.max(6, Math.floor(control / BOSS_PLAYER_CONTROL_DAMAGE_DIVISOR) + 5 + Math.floor(roll * 5));
+  const damage = Math.max(6, Math.floor(control / BOSS_PLAYER_CONTROL_DAMAGE_DIVISOR) + 5 + Math.floor(roll * 5));
+  return dawn ? Math.round(damage * 1.25) : damage;
 }
 
 export function getBossAttackCooldownRemaining(
@@ -328,6 +335,10 @@ export function resolveBossAttack(boss, random = Math.random, context = {}) {
     case "tension_surge":
       result.tensionGain = Math.max(1, Math.floor(Number(mechanic.amount) || 1));
       break;
+    case "mirror_tide":
+      if (context.tension > mechanic.threshold) result.tensionGain = mechanic.tension;
+      else result.distanceGain += mechanic.distance;
+      break;
     case "tension_rod_damage": {
       const tension = Math.max(0, Math.min(100, Number(context?.tension) || 0));
       result.rodDamage = tension >= mechanic.high_tension
@@ -353,7 +364,7 @@ export function resolveBossAttack(boss, random = Math.random, context = {}) {
 }
 
 export function normalizeFishingLocation(locationId) {
-  return FISHING_LOCATIONS[locationId] ? locationId : DEFAULT_FISHING_LOCATION;
+  return Object.hasOwn(FISHING_DESTINATIONS, locationId) ? locationId : DEFAULT_FISHING_LOCATION;
 }
 
 const WEATHER_ROTATION_MS = 60 * 60 * 1000;

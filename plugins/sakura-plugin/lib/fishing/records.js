@@ -1,14 +1,15 @@
 import db from "../Database.js";
 import { getFishData } from "./fishData.js";
+import { TIDE_FISH } from "./waters/catalog.js";
 import { isCrownEligible, isCrownWeight } from "./rules.js";
 
 // 本群纪录：同一鱼种在群内最重的个体，同重量由先创下者保持；旧数据没有创下时间，视为最早。
 // 结算判断破纪录和榜单展示必须用同一个排序，否则同重量时两边认定的保持者会对不上。
 export const RECORD_ORDER_SQL = "max_weight DESC, COALESCE(max_weight_at, 0) ASC, user_id ASC";
 
-// 纪录和王冠只统计仍在 fish.json 里、且能出王冠的鱼种（宝藏与噩梦不参与）。
+// 常规图鉴和海域图鉴共享纪录，培育形态不参与。
 const recordFishById = new Map(
-  getFishData().filter(isCrownEligible).map((fish) => [fish.id, fish]),
+  [...getFishData(), ...TIDE_FISH].filter(isCrownEligible).map((fish) => [fish.id, fish]),
 );
 
 export function getRecordFish(fishId) {
@@ -93,7 +94,7 @@ const CROWN_BACKFILL_MIGRATION = "fishing_crown_backfill";
 // 重新校准重量区间也不会让老纪录凭空过线拿到王冠。
 // 返回补记条数；已经做过返回 null。鱼类数据没加载成功时不记完成，留到下次启动再补。
 export function backfillCrownsOnce() {
-  if (recordFishById.size === 0) return null;
+  if (getFishData().length === 0) return null;
   return db.transaction(() => {
     const done = db.prepare("SELECT 1 FROM data_migrations WHERE name = ?").get(CROWN_BACKFILL_MIGRATION);
     if (done) return null;

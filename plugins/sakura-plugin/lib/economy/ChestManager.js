@@ -87,7 +87,7 @@ export default class ChestManager {
       case "random_bait": {
         // 首领鱼饵单独掉落。普通随机鱼饵优先选择背包里完全没有的种类；
         // 六种普通鱼饵都已持有时，才在完整普通鱼饵池中真随机。
-        const baits = this.fishingManager.getAllBaits().filter((bait) => !bait.boss_bait);
+        const baits = this.fishingManager.getAllBaits().filter((bait) => !bait.boss_bait && !bait.story_bait);
         if (baits.length === 0) return { success: false, reason: "bad_config" };
         const missingBaits = baits.filter(
           (bait) => this.inventoryManager.getItemCount(bait.id) <= 0,
