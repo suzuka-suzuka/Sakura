@@ -1,15 +1,12 @@
 import { runAgentLoop } from "../lib/AIUtils/AgentRunner.js";
 import { loadMimicHistory, saveMimicHistory, touchMimicHistory } from "../lib/AIUtils/mimicHistory.js";
 import { beginPersonalMemory, finishPersonalMemory, getMemoryConversationText } from "../lib/AIUtils/automaticMemory.js";
-import {
-  splitAndReplyMessages,
-  parseAtMessage,
-  getQuoteContent,
-} from "../lib/AIUtils/messaging.js";
+import { getQuoteContent } from "../lib/AIUtils/messaging.js";
+import { SPLIT_MESSAGE_PROMPT, createReplyQuoteTracker, sendAIReply } from "../lib/AIUtils/replySender.js";
 import Setting from "../lib/setting.js";
 import { buildMultimodalQueryParts } from "../lib/AIUtils/messageParts.js";
 import { getMessageIdentifier } from "../lib/AIUtils/messageIdentifiers.js";
-import { getImg, randomReact, smartReplyMsg } from "../lib/utils.js";
+import { getImg, randomReact } from "../lib/utils.js";
 import { hasModels } from "../lib/AIUtils/aiModels.js";
 
 export class Mimic extends plugin {
@@ -276,6 +273,11 @@ export class Mimic extends plugin {
     let currentFullHistory = [];
     const route = config.models;
     const toolGroup = config.toolGroup || '';
+    const split = Boolean(config.splitMessage);
+    const prompt = split
+      ? [selectedPresetPrompt, SPLIT_MESSAGE_PROMPT].filter(Boolean).join("\n\n")
+      : selectedPresetPrompt;
+    const quoteTracker = createReplyQuoteTracker(e);
     let memoryTask = null;
     let memoryHistory = null;
     try {
@@ -297,13 +299,13 @@ export class Mimic extends plugin {
         e,
         route,
         queryParts,
-        prompt: selectedPresetPrompt,
+        prompt,
         groupContext: true,
         includeCurrentTime: true,
         toolGroup,
         history: currentFullHistory,
         onIntermediateText: async (text) => {
-          await smartReplyMsg(e, text, { quote: true });
+          await sendAIReply(e, text, { tracker: quoteTracker, split });
         },
       });
 
@@ -326,16 +328,10 @@ export class Mimic extends plugin {
         return true;
       }
 
-      const recalltime = config.recalltime;
-
-      await smartReplyMsg(e, agentResult.finalText, {
-        textReplyFn: async (t) => {
-          if (config.splitMessage) {
-            await splitAndReplyMessages(e, t, shouldRecall, recalltime);
-          } else {
-            await e.reply(parseAtMessage(t), shouldRecall ? recalltime : 0, true);
-          }
-        },
+      await sendAIReply(e, agentResult.finalText, {
+        tracker: quoteTracker,
+        split,
+        recall: shouldRecall ? config.recalltime : 0,
       });
       if (shouldUseHistory && agentResult.status === "completed") memoryHistory = getMemoryConversationText(currentFullHistory);
     } catch (error) {

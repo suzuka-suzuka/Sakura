@@ -114,6 +114,7 @@ const AIObjectSchema = z.object({
     chatHistoryLength: z.number().int().min(0).default(20).describe('对话历史条数|#group:对话参数|每个用户保留的历史消息数'),
     maxToolCalls: z.number().int().min(1).default(20).describe('单次最多调用工具次数|#group:对话参数|超过后强制结束本次回复'),
     enableUserLock: z.boolean().default(false).describe('单人锁|#group:对话参数|同一用户在同一群里一次只处理一条消息（AI 对话和伪人共用）'),
+    quoteAfterMessages: z.number().int().min(0).default(1).describe('插话几条后引用|#group:对话参数|AI 回复（含伪人）发出前，群里又有这么多条别人的消息时，引用触发它的那条，免得看不出在回谁；0 表示从不引用'),
     toolCallForward: z.boolean().default(true).describe('工具调用转发|#group:对话参数|AI 调用工具时用一条合并转发说明在做什么（搜索词、绘画提示词等），同时调用的多个工具并成一条；关闭后不发'),
     enableMarkdownProcess: z.boolean().default(true).describe('处理 Markdown|#group:Markdown 输出|短文本去掉格式，长文本渲染成图片；关闭则原样发送'),
     markdownPlainTextLimit: z.number().int().min(0).default(300).describe('转图片字数阈值|#group:Markdown 输出|#showIf:enableMarkdownProcess=true|少于这个字数时按纯文本发送'),
@@ -396,7 +397,7 @@ const GroupConfigSchema = z.object({
     recalltime: z.number().default(10).describe('撤回时间(秒)|自动撤回消息的秒数'),
     models: modelList('模型', 'chat', '留空则使用上面的默认模型'),
     toolGroup: z.string().default('').describe('工具组|#toolGroupSelect|选择此群使用的工具组'),
-    splitMessage: z.boolean().default(true).describe('拆分消息|是否拆分长消息'),
+    splitMessage: z.boolean().default(true).describe('分几条发送|让 AI 用换行把回复分成几条发，最多 3 条'),
 });
 
 export const MimicSchema = z.object({
@@ -409,7 +410,7 @@ export const MimicSchema = z.object({
     enableAtReply: z.boolean().default(true).describe('被 @ 时回复|#group:回复规则'),
     replyProbability: z.number().min(0).max(1).default(0.05).describe('随机回复概率|#group:回复规则|#step:0.01|0 到 1 之间，0.05 表示 5%'),
     alternatePromptProbability: z.number().min(0).max(1).default(0.1).describe('反差人设概率|#group:回复规则|#step:0.01|回复时使用反差人设的概率'),
-    splitMessage: z.boolean().default(true).describe('拆分长消息|#group:回复规则|像真人一样分几条发送'),
+    splitMessage: z.boolean().default(true).describe('分几条发送|#group:回复规则|像真人一样分几条发：AI 用换行决定怎么分，最多 3 条'),
     recalltime: z.number().default(10).describe('反差回复撤回时间（秒）|#group:回复规则'),
     GroupConfigs: z.array(GroupConfigSchema).default([]).describe('单独设置的群|#group:按群单独设置|#nameField:group|#summary:name,models|这些群使用下面的设置，覆盖上面的默认值'),
 }).describe('伪人|像群友一样随机参与聊天');

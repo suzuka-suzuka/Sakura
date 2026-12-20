@@ -4,6 +4,7 @@ import {
   searchGroupMessages,
 } from "../lib/AIUtils/groupMessageStore.js";
 import { refreshGroupMessageImages } from "../lib/AIUtils/groupMessageMedia.js";
+import { noteGroupMessage } from "../lib/AIUtils/replySender.js";
 
 const SEARCH_COMMAND = /^#?(?:搜群消息|搜索群消息|查群消息|搜索聊天记录)(?:\s*([\s\S]*))?$/i;
 const SEARCH_COMMAND_PREFIX = /^#?(?:搜群消息|搜索群消息|查群消息|搜索聊天记录)/i;
@@ -90,6 +91,8 @@ export class GroupMessageRecorder extends plugin {
   }
 
   recordIncoming = OnEvent("message.group", RECORD_PRIORITY, async (e) => {
+    // AI 回复靠这个计数判断中间有没有人插话，要在任何 await 之前同步记上
+    noteGroupMessage(e);
     return await this.recordEvent(e);
   });
 

@@ -7,7 +7,8 @@ import {
 import { getQuoteContent } from "../lib/AIUtils/messaging.js";
 import { checkForNaiTags } from "../lib/AIUtils/naiChatDraw.js";
 import { buildMultimodalQueryParts } from "../lib/AIUtils/messageParts.js";
-import { randomReact, getImg, smartReplyMsg } from "../lib/utils.js";
+import { randomReact, getImg } from "../lib/utils.js";
+import { createReplyQuoteTracker, sendAIReply } from "../lib/AIUtils/replySender.js";
 import { beginPersonalMemory, finishPersonalMemory, getMemoryConversationText } from "../lib/AIUtils/automaticMemory.js";
 import {
   getPrimaryPrefix,
@@ -80,12 +81,6 @@ export class AIChat extends plugin {
     const roles = rolesConfig?.roles || [];
     const role = roles.find((item) => item.name === roleName);
     return role?.prompt || "";
-  }
-
-  // 统一回复处理函数
-  async smartReply(e, text, quote = 0, at = false) {
-    if (!text) return;
-    return await smartReplyMsg(e, text, { quote, at });
   }
 
   buildMessageText(e) {
@@ -229,6 +224,7 @@ export class AIChat extends plugin {
 
     let currentFullHistory = [];
     const naiDrawState = { scheduled: false };
+    const quoteTracker = createReplyQuoteTracker(e);
     let memoryTask = null;
     let memoryHistory = null;
 
@@ -267,7 +263,7 @@ export class AIChat extends plugin {
             naiPrompt,
             { drawState: naiDrawState, imageCount: chatDrawCount }
           );
-          await this.smartReply(e, cleanedTextContent, 0, true);
+          await sendAIReply(e, cleanedTextContent, { tracker: quoteTracker });
         },
       });
 
@@ -304,8 +300,7 @@ export class AIChat extends plugin {
         naiPrompt,
         { drawState: naiDrawState, imageCount: chatDrawCount }
       );
-      // 最后回复也走 smartReply
-      await this.smartReply(e, finalResponseText);
+      await sendAIReply(e, finalResponseText, { tracker: quoteTracker });
       if (agentResult.status === "completed") memoryHistory = completedHistory;
       return true;
     } catch (err) {
