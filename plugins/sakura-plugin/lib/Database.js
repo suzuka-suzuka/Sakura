@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import { plugindata } from './path.js';
+import { rollbackFishingWaters } from './migrations/rollbackFishingWaters.js';
 
 class DB {
   constructor() {
@@ -14,6 +15,18 @@ class DB {
 
     this.db = new Database(this.dbPath);
     this.db.pragma('journal_mode = WAL');
+    // 先备份、退回海域专属支出，再交给旧版初始化和定时清理。
+    let rollback;
+    try {
+      rollback = rollbackFishingWaters(this.db);
+    } catch (err) {
+      this.db.close();
+      throw new Error(`[钓鱼回退] 备份或迁移失败，未提交任何回退变更。${err.message}`, { cause: err });
+    }
+    if (rollback) {
+      const log = globalThis.logger ?? console;
+      log.info(`[钓鱼回退] 完成，退款 ${rollback.refunds} 笔共 ${rollback.coins} 樱花币，归还藏品 ${rollback.materials} 件，封存鲸鳞 ${rollback.scales} 枚。备份 ${rollback.backup}`);
+    }
     this.init();
   }
 
