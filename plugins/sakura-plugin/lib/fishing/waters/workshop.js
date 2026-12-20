@@ -10,13 +10,13 @@ export function craft(ctx, name) {
     requireAction(ctx.sea.story.endings?.includes("沉眠"), "本群达成「沉眠」结局后解锁眠潮饵配方。");
     charge(ctx, DREAM_PRICE, "渔具工坊 · 眠潮饵 ×3");
     giveItem(ctx, DREAM_BAIT, 3);
-    return `消耗 ${DREAM_PRICE} 樱花币，制成眠潮饵 ×3。发送 #装备鱼饵 眠潮饵`;
+    return `消耗 ${DREAM_PRICE} 樱花币，制成眠潮饵 ×3。`;
   }
   const gear = GEAR.find(item => item.name === name);
-  requireAction(gear, "没有这张图纸，发送 #渔具工坊 查看。");
+  requireAction(gear, "渔具工坊没有这张图纸。");
   requireAction(!profile.owned.includes(gear.id), "已经拥有这个挂件，无需重复打造。");
   if (gear.scales) {
-    requireAction(profile.scales >= gear.scales, `需要吞星鲸鳞 ×${gear.scales}，可参与 #世界巨兽 获得。`);
+    requireAction(profile.scales >= gear.scales, `需要吞星鲸鳞 ×${gear.scales}，参与捕获吞星巨鲸可获得。`);
     profile.scales -= gear.scales;
   } else {
     const spent = db.prepare(`UPDATE inventory SET count = count - 1
@@ -27,7 +27,7 @@ export function craft(ctx, name) {
   }
   charge(ctx, gear.cost, `渔具工坊 · ${gear.name}`);
   unlock(profile.owned, gear.id);
-  return `消耗 ${gear.cost} 樱花币和${gear.material} ×${gear.scales || 1}，打造成功！\n#装备挂件 ${gear.name}`;
+  return `消耗 ${gear.cost} 樱花币和${gear.material} ×${gear.scales || 1}，成功打造【${gear.name}】！`;
 }
 
 export function equip({ profile }, type, name) {

@@ -56,7 +56,7 @@ export function resolveVote(ctx) {
   story.ending = choices[0];
   story.closedAt = story.voteUntil;
   unlock(story.endings, story.ending);
-  return `【第七个倒影 · ${story.ending}】${ENDINGS[story.ending]}\n无灯渡已开放。发送 #领取怪谈纪念`;
+  return `【第七个倒影 · ${story.ending}】${ENDINGS[story.ending]}\n无灯渡已开放，结局纪念可领取。`;
 }
 
 export function investigate(ctx, { fish, cast }, notes, visitor) {
@@ -66,7 +66,7 @@ export function investigate(ctx, { fish, cast }, notes, visitor) {
   if (story.ending) return;
   profile.storyRound = story.round;
   if (++story.leads === 1) {
-    notes.push("一只旧瓶撞上船舷。「救生艇只有六个人，水里怎么有七个倒影？」本群开启 #水域怪谈");
+    notes.push("一只旧瓶撞上船舷。「救生艇只有六个人，水里怎么有七个倒影？」\n水域怪谈「第七个倒影」开启。");
   }
   const index = CLUES.findIndex(([id]) => fish.id === id);
   const previous = heard(story);
@@ -90,12 +90,12 @@ export function investigate(ctx, { fish, cast }, notes, visitor) {
   const target = near >= 0 ? near : story.clues.findIndex(value => value < CLUE_TARGET);
   advance(target, (near >= 0 ? 2 : 1) + (twilight ? 1 : 0) +
     (cast.events.some(event => event.key === "mist") ? 2 : 0));
-  if (storyReady(story)) notes.push("六件遗物已齐！查看 #水域怪谈，投票选择结局。");
+  if (storyReady(story)) notes.push("六件遗物已齐！全群可以投票决定结局了。");
 }
 
 export function castVote(ctx, choice) {
   const { story } = ctx.sea;
-  requireAction(storyReady(story) && !story.ending, "本轮尚未进入表决或已经结局，发送 #水域怪谈 查看进度。");
+  requireAction(storyReady(story) && !story.ending, "本轮调查已结束或尚未进入表决。");
   requireAction(ctx.profile.storyRound === story.round, "本轮成功钓鱼一次就可以投票。");
   requireAction(Object.hasOwn(ENDINGS, choice), "可选 归航、沉眠、第七人。");
   requireAction(choice !== "第七人" || heard(story) === 3, "还没听完三段水下回声，继续垂钓或寻找捞尸人、幽灵船和潜水钟。");
@@ -124,12 +124,12 @@ export function claimSouvenir(ctx) {
       gifts.push("竿饰「樱灯归航」");
     } else if (name === "沉眠") {
       giveItem(ctx, DREAM_BAIT, 3);
-      gifts.push("眠潮饵 ×3，发送 #装备鱼饵 眠潮饵");
+      gifts.push("眠潮饵 ×3");
     } else if (name === "第七人") {
       unlock(profile.titles, "第七人");
       gifts.push("称号「第七人」");
     }
   }
   requireAction(gifts.length, "还没有新的结局纪念可以领取。");
-  return `怪谈纪念已领取 · ${gifts.join("、")}\n#前往钓点 无灯渡 · #更换竿饰 名称 · #佩戴称号 名称`;
+  return `怪谈纪念已领取 · ${gifts.join("、")}`;
 }

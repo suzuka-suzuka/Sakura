@@ -28,7 +28,7 @@ export function livingCount({ db, group, user }, fishId = null) {
 
 function tankBonus(ctx, row) {
   if (row.fish_id !== "fantasy_chime_fish" || livingCount(ctx, row.fish_id) < 3) return "";
-  return unlock(ctx.profile.themes, "concert") ? "\n三声铃响！已解锁 #更换鱼缸 风铃夜曲" : "";
+  return unlock(ctx.profile.themes, "concert") ? "\n三声铃响！已解锁鱼缸背景「风铃夜曲」。" : "";
 }
 
 export function expireSpecimens(db, now, group = null) {
@@ -97,8 +97,7 @@ export function meetTraveler(ctx, { cast, fish }, notes) {
     `来自${locationName(origin.location)}，现在 ${weight} kg`;
   notes.push(`🏷️ 身旁还跟着 ${fishLabel(row)} · 编号 ${row.id}\n${history}，第 ${row.trips} 次回游。` +
     (foundScale ? "\n它绕道无灯渡带回一片月鳞。贴近时，能听见第七支桨的声音。" : "") +
-    (row.trips === 3 ? "\n它的鳞片上浮出一弯银月，获得「月痕」外观。" : "") +
-    `\n10 分钟内 #收藏回游鱼 或 #再次放生，逾时自动回水。#回游履历 ${row.id}`);
+    (row.trips === 3 ? "\n它的鳞片上浮出一弯银月，获得「月痕」外观。" : ""));
   return { ...row, foundScale };
 }
 
@@ -109,7 +108,7 @@ export function takeFish(ctx, { visitor = false, release = false, name = "", tan
   const row = db.prepare(`SELECT * FROM fishing_specimens WHERE group_id = ? AND ${owner} = ? AND status = ?
     AND (status = 'tank' OR expires_at > ?) AND (? IS NULL OR id = ?)`).get(group, user, status, now, tankId, tankId);
   requireAction(row, status === "tank" ? "没有这条馆鱼。" : visitor ? "目前没有待接手的回游鱼。" :
-    "没有可赎回的渔获。成功钓到活鱼后 10 分钟内可操作，仅保留最新一条。");
+    "目前没有可赎回的渔获。");
   requireAction(!row.specimen, "纪念标本不能放生。");
   requireAction(!tankId || release, "这条鱼已在馆内。");
   const nickname = name ? cleanName(name) : row.nickname;
@@ -119,8 +118,8 @@ export function takeFish(ctx, { visitor = false, release = false, name = "", tan
     // 暂时被人遇见的鱼还可能回到原主名下，正式接手时才转移名额。
     const { n } = db.prepare(`SELECT COUNT(*) AS n FROM fishing_specimens
       WHERE group_id = ? AND user_id = ? AND status IN ('pool', 'visitor')`).get(group, user);
-    requireAction(n < 12, "你已有 12 条挂牌鱼在外旅行。满一天可 #召回挂牌鱼 编号 回馆。" +
-      (visitor ? "本次相遇可选择 #收藏回游鱼，或等它自动回水。" : ""));
+    requireAction(n < 12, "你已有 12 条挂牌鱼在外旅行，回水满一天可召回。" +
+      (visitor ? "这条回游鱼仍可入馆，也可以等它自动回水。" : ""));
   }
   if (status === "offer") {
     // 已出售渔获只退回实际到账款。亡者抽成、还债和经验仍按原结算，不能被反复触发。
@@ -136,10 +135,9 @@ export function takeFish(ctx, { visitor = false, release = false, name = "", tan
     .run(release ? "pool" : "tank", nickname, now, user, group, user, row.id, status);
   requireAction(result.changes === 1, "这条鱼已处理。");
   remember(ctx, row, release ? "放生" : "入馆");
-  const paid = row.cost ? `已退回本次到账的 ${row.cost} 樱花币。` : "";
+  const paid = row.cost ? `已扣回 ${row.cost} 樱花币。` : "";
   return `${paid}${nickname || fishName(row.fish_id)}（编号 ${row.id}）` +
-    (release ? `在${locationName(row.location)}挂牌放生了。\n#回游履历 ${row.id}` :
-      "已入住水族馆。发送 #我的水族馆 查看。" + tankBonus(ctx, row));
+    (release ? `在${locationName(row.location)}挂牌放生了。` : "已入住水族馆。" + tankBonus(ctx, row));
 }
 
 export function recallFish(ctx, id) {
@@ -162,12 +160,12 @@ export function releasedFish(ctx, page = 1) {
     (SELECT fish_no, MAX(id) AS last FROM fishing_journey WHERE group_id = ? AND user_id = ? AND action = '放生'
      GROUP BY fish_no) h ON h.fish_no = s.id WHERE s.group_id = ? ORDER BY h.last DESC LIMIT ? OFFSET ?`)
     .all(group, user, group, TRAVEL_PAGE_SIZE + 1, (page - 1) * TRAVEL_PAGE_SIZE);
-  if (!rows.length) return "这一页还没有记录。钓到鱼后发送 #挂牌放生 小樱 试试。";
+  if (!rows.length) return "这一页还没有放生记录。";
   return [`🏷️ 我的放生记录 · 第 ${page} 页`, ...rows.slice(0, TRAVEL_PAGE_SIZE).map(row => {
     const where = row.status === "pool" ? locationName(travelLocation(row, now)) :
       row.status === "tank" ? "水族馆" : "遇到钓客";
     return `${row.id} · ${fishLabel(row)} · ${where} · 回游 ${row.trips} 次`;
-  }), `#回游履历 编号 · 回水满一天可 #召回挂牌鱼 编号${rows.length > TRAVEL_PAGE_SIZE ? ` · #我的放生记录 ${page + 1}` : ""}`].join("\n");
+  }), ...(rows.length > TRAVEL_PAGE_SIZE ? [`#我的放生记录 ${page + 1}`] : [])].join("\n");
 }
 
 export function journey(ctx, id, page = 1) {

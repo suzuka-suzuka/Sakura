@@ -1070,7 +1070,7 @@ export default class Fishing extends plugin {
       );
 
       const buffNotes = [
-        cast.events.length && !isBossBait ? `\n🌊 ${cast.events.map(event => event.name).join(" · ")}　#钓点动态` : "",
+        cast.events.length && !isBossBait ? `\n🌊 ${cast.events.map(event => event.name).join(" · ")}` : "",
         cast.gear ? `\n🪝 挂件 · ${gearInfo(cast.gear)?.name}` : "",
         cast.title || cast.skin ? `\n✨ ${[cast.title, cast.skin].filter(Boolean).join(" · ")}` : "",
         buffFlags.hasLucky ? "\n🍀 好运护符生效中" : "",
@@ -2266,7 +2266,7 @@ export default class Fishing extends plugin {
           `📊 稀有度：${rarity.color}${fish.rarity}${weatherTag}\n`,
           `📈 熟练度：${newMastery}\n`,
           encounterMsg,
-          `🗝️ 宝箱已放入背包，发送「#开宝箱」开启它！${formatCatchTail(expGain, isPerfect, addResult, dexProgress)}`,
+          `🗝️ 宝箱已放入背包。${formatCatchTail(expGain, isPerfect, addResult, dexProgress)}`,
           addResult.watersMsg,
         ]);
         return true;
@@ -2553,15 +2553,14 @@ export default class Fishing extends plugin {
     const unlockStatus = fishingManager.getFishingLocationUnlockStatus(e.user_id, locationId);
     if (!unlockStatus.unlocked) {
       if (locationId === "ferry") {
-        await e.reply("🔒 全群完成「第七个倒影」任一结局后开放无灯渡。发送 #水域怪谈 查看。", 10);
+        await e.reply("🔒 全群完成「第七个倒影」任一结局后开放无灯渡。", 10);
         return true;
       }
       const requiredLocation = FISHING_LOCATIONS[unlockStatus.requiredLocationId];
       await e.reply(
         `🔒 ${locationConfig.emoji}【${locationConfig.name}】尚未解锁\n` +
         `需要【${requiredLocation.name}】专属图鉴收录 ${unlockStatus.required} 种，当前 ${unlockStatus.collected}/${unlockStatus.required}\n` +
-        `还差 ${unlockStatus.required - unlockStatus.collected} 种；通用鱼不计入。\n` +
-        `发送「#钓鱼图鉴 ${requiredLocation.name}」查看缺失条目。`,
+        `还差 ${unlockStatus.required - unlockStatus.collected} 种，通用鱼不计入。`,
         10
       );
       return true;
@@ -2574,13 +2573,12 @@ export default class Fishing extends plugin {
     }
 
     if (!fishingManager.setFishingLocation(e.user_id, locationId)) {
-      await e.reply("钓点尚未解锁，请发送「#钓点」查看专属图鉴进度。", 10);
+      await e.reply("钓点尚未解锁。", 10);
       return true;
     }
     await e.reply(
       `🚶 收拾好装备，来到了${locationConfig.emoji}【${locationConfig.name}】\n` +
-      `${locationConfig.description}\n` +
-      `🎣 发送「钓鱼」开始垂钓吧~`
+      locationConfig.description
     );
     return true;
   });
@@ -3098,7 +3096,7 @@ export default class Fishing extends plugin {
       message = message.slice(target[1].name.length).trim();
     }
     if (locationId === "ferry" && !new FishingManager(e.group_id).ferryOpen(e.user_id)) {
-      await e.reply("无灯渡尚未开放，发送 #水域怪谈 查看进度。", 10);
+      await e.reply("无灯渡尚未开放，需全群完成「第七个倒影」任一结局。", 10);
       return true;
     }
     let image;
@@ -3165,7 +3163,7 @@ export default class Fishing extends plugin {
         `💣 嘿嘿嘿... 鱼雷已悄悄投放到${location.emoji}【${location.name}】！\n`,
         `🎯 这 ${Math.round(TORPEDO_ARM_DURATION_MS / 3600000)} 小时里它是个陷阱，` +
         `被同钓点的其他人钓中就会当场炸开。\n`,
-        `⏰ ${formatDetonateCountdown(result.readyAt)}后可发送「#引爆鱼雷」自行引爆。\n`,
+        `⏰ ${formatDetonateCountdown(result.readyAt)}后可自行引爆。\n`,
         `📊 当前钓点共有 ${locationTorpedoes} 枚鱼雷潜伏中\n`,
         `🧭 你在所有钓点共埋了 ${ownTorpedoes} 枚鱼雷`,
       ]);
@@ -3178,7 +3176,7 @@ export default class Fishing extends plugin {
         message = `💣 你在${location.emoji}【${location.name}】投放的鱼雷还没引爆！\n` +
           "每个钓点只能埋一枚，" +
           (ready
-            ? "先发送「#引爆鱼雷」清掉它，或者换个钓点再埋~"
+            ? "可以先引爆它，或者换个钓点再埋~"
             : `等它炸了、${formatDetonateCountdown(result.readyAt)}后引爆，或者换个钓点再埋~`);
       }
       await e.reply(message, 10);
@@ -3218,8 +3216,8 @@ export default class Fishing extends plugin {
       const hint = others.length
         ? `\n📍 你的鱼雷埋在：${others
           .map((item) => getFishingLocationConfig(item.location)?.name || item.location)
-          .join("、")}\n发送「#引爆鱼雷 钓点名」可远程引爆。`
-        : "\n先发送「#投放鱼雷」埋一枚吧！";
+          .join("、")}`
+        : "";
       await e.reply(
         `💣 ${armedLocation?.emoji || ""}【${armedLocation?.name || "该钓点"}】没有你的鱼雷~${hint}`,
         10,

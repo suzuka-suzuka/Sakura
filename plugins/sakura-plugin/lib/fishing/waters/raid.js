@@ -36,7 +36,7 @@ export function sail(ctx, notes) {
     const hp = 76 + 36 * (size - 1);
     Object.assign(raid, { stage: 1, size, rope: size + 1, armor: 24 + size * 8, hp, maxHp: hp,
       hull: 100, marks: 0, song: 0, supplies: 0, pull: 2 + size });
-    notes.push("深海传来鲸歌！全群发现吞星巨鲸，发送 #世界巨兽 查看战况。");
+    notes.push("深海传来鲸歌！全群发现吞星巨鲸。");
   }
 }
 
@@ -91,7 +91,7 @@ export function raidAction(ctx, input) {
   const support = ["侦察", "补给", "驱散"].includes(action);
   const allowed = raid.stage === 3 ? ["攻击", "补给", "侦察", "驱散"] :
     raid.stage === 2 ? ["破甲", "侦察"] : [required];
-  requireAction(allowed.includes(action), `当前可用 ${allowed.join("、")}。发送 #巨兽行动 自动选择。`);
+  requireAction(allowed.includes(action), `当前可用 ${allowed.join("、")}。`);
   const member = db.prepare("SELECT * FROM fishing_crew WHERE group_id = ? AND user_id = ? AND voyage = ?")
     .get(group, user, raid.start);
   requireAction(member?.energy > 0, "行动力不足，成功钓鱼一竿补充 1 点。");
@@ -130,7 +130,7 @@ export function raidAction(ctx, input) {
     notes.push(`距离收网还差 ${raid.pull} 米。`);
     if (!raid.pull) raid.stage++;
   } else {
-    requireAction(raid.hull > 0, "船体受损，先发送 #巨兽行动 补给。");
+    requireAction(raid.hull > 0, "船体受损，需要先补给。");
     const hit = (action === "破甲" ? 17 : 21 + (raid.plate === "腹甲" ? 5 : 0)) + master * 4 +
       (raid.marks > 0 ? 10 : 0) + (raid.supplies > 0 ? 8 : 0);
     raid.marks = Math.max(0, raid.marks - 1);
@@ -165,7 +165,7 @@ export function raidAction(ctx, input) {
     distribute(ctx, raid);
     notes.push(`全群合力捕获吞星巨鲸！已向 ${raid.rewarded} 位船员发放吞星鲸鳞、追鲸人称号和吞星流光竿饰。`);
   } else {
-    notes.push(`行动力 ${member.energy - 1}/${ENERGY_MAX} · 贡献 ${member.contribution + 1} · 推荐 #巨兽行动 ${suggested(raid)}`);
+    notes.push(`行动力 ${member.energy - 1}/${ENERGY_MAX} · 贡献 ${member.contribution + 1}`);
   }
   return notes.join("\n");
 }

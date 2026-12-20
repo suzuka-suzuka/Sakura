@@ -103,21 +103,21 @@ export function fishDetail(ctx, id) {
     `${fishLabel(row)} · 编号 ${id}${row.specimen ? " · 纪念标本" : ""}`,
     `${dateLabel(row.caught_at, true)} · ${row.specimen ? "历史最大重量" : locationName(origin.location)} · ${fishName(origin.id)} ${origin.weight} kg`,
     `当前 ${row.weight} kg${origin.gold ? " · 金纹" : ""}${row.trips >= 3 ? " · 月痕" : ""} · 回游 ${row.trips} 次`,
-    ...(origin.scale ? [`${dateLabel(origin.scale)} · 曾绕道无灯渡，带回一片月鳞。#回游履历 ${id}`] : []),
+    ...(origin.scale ? [`${dateLabel(origin.scale)} · 曾绕道无灯渡，带回一片月鳞。`] : []),
     ...(evolution ? [
       `成长 ${row.growth}/${GROWTH_NEEDED} → ${fishName(evolution.next)}`,
       `${evolution.met ? "✓" : "○"} ${evolution.label} · ${evolution.wait ? `再养 ${remaining(evolution.wait)}` : "已满 24 小时"}`,
-      row.growth >= GROWTH_NEEDED ? `#鱼类进化 ${id}` :
-        feedDelay > 0 ? `${remaining(feedDelay)} 后可喂食` : `#喂鱼 ${id}（30 币 +2）或 #喂鱼 ${id} 星砂（80 币 +3）`,
+      ...(row.growth < GROWTH_NEEDED
+        ? [feedDelay > 0 ? `${remaining(feedDelay)} 后可喂食` : "普通饲料 30 币 +2 · 星砂 80 币 +3"]
+        : evolution.met && !evolution.wait ? ["已满足进化条件。"] : []),
     ] : [row.specimen ? "仅展示历史纪录。" : "这种鱼已经是最终形态。"]),
-    `#鱼类改名 ${id} 新名字`,
   ].join("\n");
 }
 
 export function feed(ctx, id, special) {
   const row = tankFish(ctx, id);
   requireAction(condition(ctx, row), "标本或最终形态无需喂食。");
-  requireAction(row.growth < GROWTH_NEEDED, `成长已满，发送 #馆鱼详情 ${id} 查看进化条件。`);
+  requireAction(row.growth < GROWTH_NEEDED, "成长已满，无需继续喂食。");
   const delay = row.fed_at + FEED_INTERVAL - ctx.now;
   requireAction(delay <= 0, `它吃饱了，再过 ${remaining(delay)} 可以喂食。`);
   const price = special ? 80 : 30;
@@ -125,14 +125,16 @@ export function feed(ctx, id, special) {
   const growth = Math.min(GROWTH_NEEDED, row.growth + (special ? 3 : 2));
   ctx.db.prepare(`UPDATE fishing_specimens SET growth = ?, fed_at = ?
     WHERE group_id = ? AND user_id = ? AND id = ?`).run(growth, ctx.now, ctx.group, ctx.user, id);
-  return `喂食${special ? "星砂" : "普通饲料"}花费 ${price} 樱花币，成长 ${growth}/${GROWTH_NEEDED}。${growth >= GROWTH_NEEDED ? `查看 #馆鱼详情 ${id}` : "6 小时后可再喂，不喂也不会生病。"}`;
+  return `喂食${special ? "星砂" : "普通饲料"}花费 ${price} 樱花币，成长 ${growth}/${GROWTH_NEEDED}。${growth >= GROWTH_NEEDED ? "成长已满。" : "6 小时后可再喂。"}`;
 }
 
 export function evolve(ctx, id) {
   const row = tankFish(ctx, id);
   const rule = condition(ctx, row);
   requireAction(rule, "这条鱼无法继续进化。");
-  requireAction(row.growth >= GROWTH_NEEDED && !rule.wait && rule.met, `条件尚未满足，查看 #馆鱼详情 ${id}。`);
+  requireAction(row.growth >= GROWTH_NEEDED, `成长不足，当前 ${row.growth}/${GROWTH_NEEDED}。`);
+  requireAction(!rule.wait, `还需饲养 ${remaining(rule.wait)}。`);
+  requireAction(rule.met, `进化条件尚未满足，需${rule.label}。`);
   const [min, max] = fishInfo(row.fish_id).weight;
   const [low, high] = fishInfo(rule.next).weight;
   const progress = Math.max(0, Math.min(1, (row.weight - min) / (max - min)));
@@ -148,7 +150,7 @@ export function evolve(ctx, id) {
 export function decorate(ctx, name, mode) {
   const { profile } = ctx;
   const item = [...THEMES, ...DECOR].find(item => item.name === name);
-  requireAction(item, "没有这件布景，发送 #水族商店 查看。");
+  requireAction(item, "水族商店没有这件布景。");
   const theme = THEMES.includes(item);
   const list = theme ? profile.themes : profile.decorations;
   if (mode === "购买") {
@@ -157,7 +159,7 @@ export function decorate(ctx, name, mode) {
     charge(ctx, item.cost, `水族馆布景 ${name}`);
     unlock(list, item.id);
   } else {
-    requireAction(list.includes(item.id), `尚未拥有${name}，请先查看 #水族商店。`);
+    requireAction(list.includes(item.id), `尚未拥有${name}。`);
     requireAction(theme === (mode === "更换"), theme ? `请用 #更换鱼缸 ${name}` : `请用 #布置鱼缸 ${name}`);
   }
   if (theme) profile.theme = item.id;
