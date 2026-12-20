@@ -173,8 +173,3 @@ categories:
         name: 星屑圣匣
         type: chest
         description: 星辉秘境专属宝箱，可开出通用道具、星愿瓶与星河碎片。
-
-      - id: chest_ferry
-        name: 月影星匣
-        type: chest
-        description: 无灯渡专属宝箱，可开出通用道具、雾灯、星愿瓶与雾湖古镜。

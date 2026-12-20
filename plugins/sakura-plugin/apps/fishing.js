@@ -15,11 +15,6 @@ import { pathToFileURL } from "node:url";
 import { eventStorage } from "../../../src/core/plugin.js";
 import { pluginresources } from "../lib/path.js";
 import Setting from "../lib/setting.js";
-import db from "../lib/Database.js";
-import { BLOOD_EEL, FERRY_FISH, gearInfo, hasFerryBoss, isNight, TIDE_FISH } from "../lib/fishing/waters/catalog.js";
-import { readProfile, withWaters } from "../lib/fishing/waters/store.js";
-import { applyTideAppearance, castSnapshot, fishingPool, incidentWeights, salmonBonus } from "../lib/fishing/waters/incidents.js";
-import { protectLine } from "../lib/fishing/waters/workshop.js";
 import FishingSettlementService from "../lib/fishing/SettlementService.js";
 import {
   ENCOUNTER_TIME_LIMIT_MS,
@@ -48,7 +43,6 @@ import {
   FISH_FIGHT_STATE,
   FISHING_BENEFIT_DURATION_SECONDS,
   FISHING_COOLDOWN_SECONDS,
-  FISHING_DESTINATIONS,
   FISHING_TIME_SAND_COOLDOWN_SECONDS,
   FISHING_LOCATIONS,
   FOG_LAMP_WEIGHT_MULTIPLIERS,
@@ -150,14 +144,9 @@ function applyRodDamage(fishingManager, userId, rodConfig, damage) {
 const fishIdSet = getFishIdSet();
 
 // 新收录时统计图鉴进度；只认仍存在于 fish.json 的鱼种，保证分母与图鉴一致
-function getDexProgress(fishingManager, userId, settleResult, fishId) {
+function getDexProgress(fishingManager, userId, settleResult) {
   if (!settleResult?.newlyRecorded || fishData.length === 0) return null;
   try {
-    if (fishId && !fishIdSet.has(fishId)) {
-      const entries = fishingManager.getUserCatchHistory(userId);
-      const collected = TIDE_FISH.filter(f => entries.some(row => row.fishId === f.id && row.successCount > 0)).length;
-      return { collected, total: TIDE_FISH.length, tide: true };
-    }
     const collected = fishingManager
       .getUserCatchHistory(userId)
       .filter((row) => row.successCount > 0 && fishIdSet.has(row.fishId)).length;
@@ -177,7 +166,7 @@ function formatCatchTail(expGain, isPerfect, settleResult, dexProgress) {
     ? `\n⚡ 升级后体力已回满：${levelUp.staminaResetTo}/${levelUp.staminaResetTo}`
     : "";
   const dexMsg = dexProgress
-    ? `\n📖 ${dexProgress.tide ? "海域" : ""}图鉴新收录！(${dexProgress.collected}/${dexProgress.total})`
+    ? `\n📖 图鉴新收录！(${dexProgress.collected}/${dexProgress.total})`
     : "";
   const shinyDexMsg = settleResult?.newlyShiny ? `\n🌈 图鉴异色标记点亮！` : "";
   const crownDexMsg = settleResult?.newlyCrowned ? `\n👑 图鉴王冠标记点亮！` : "";
@@ -285,8 +274,7 @@ function getEffectiveRodControl(fishingManager, userId, state, rodMastery = 0) {
   const deepPressureMultiplier = Number(state.deepPressureMultiplier) || 1;
   const effectiveControl = fishingManager.getRodControl(userId, state.rodConfig.id) +
     getMasteryControlBonus(rodMastery);
-  const dawn = state.cast?.gear === "dawn" && !isBossFish(state.fish);
-  return effectiveControl * deepPressureMultiplier * (dawn ? 0.9 : 1);
+  return effectiveControl * deepPressureMultiplier;
 }
 
 function formatBossCombatStatus(state, fishingManager, userId) {
@@ -296,15 +284,11 @@ function formatBossCombatStatus(state, fishingManager, userId) {
   const rod = fishingManager.getRodDurabilityInfo(userId, state.rodConfig.id);
   const rodBar = createProgressBar(rod.currentDurability, rod.maxDurability, 10);
   const coinStolen = Math.max(0, Number(state.bossCoinStolen) || 0);
-  const mirror = state.fish.boss_mechanic;
   return [
     `🔱 生命\n${hpBar} ${state.bossHp}/${state.bossMaxHp}`,
     `📏 距离\n${distanceBar} ${Math.max(0, Math.round(state.distance))}/100`,
     `⚡ 张力\n${tensionBar} ${Math.max(0, Math.round(state.tension))}/100`,
     `🎣 鱼竿\n${rodBar} ${rod.currentDurability}/${rod.maxDurability}`,
-    ...(mirror.type === "mirror_tide" && state.bossHp > 0 ? [
-      `🪞 当前倒影 · ${state.tension > mirror.threshold ? `缠线，张力 +${mirror.tension}` : `潜行，额外距离 +${mirror.distance}`}`,
-    ] : []),
     ...(coinStolen > 0 ? [`💸 已被偷走 ${coinStolen} 樱花币`] : []),
   ].join("\n");
 }
@@ -324,7 +308,6 @@ async function selectRandomFish(
     zeroWeightRarities = [],
     fortuneBagManager = null,
     sessionId = null,
-    cast,
   } = {},
 ) {
   // 星愿强制稀有度时跳过钓点投放物，保证指定品质兑现。
@@ -357,16 +340,16 @@ async function selectRandomFish(
     treasureWeightMultiplier = fishingManager.getTreasureWeightMultiplier(userId);
   }
 
-  return selectFishFromData(fishingPool(fishData, cast), {
+  return selectFishFromData(fishData, {
     baitQuality,
     curseLayers,
     treasureWeightMultiplier,
     nightmareBonus,
     nightmareWeightMultiplier,
-    finalWeightMultipliers: incidentWeights(cast, finalWeightMultipliers),
+    finalWeightMultipliers,
     zeroWeightRarities,
     forceRarity,
-    hour: cast.hour,
+    hour: getShanghaiHour(),
     weather: weatherName || getWeatherByTime().name,
     location: location || undefined,
   });
@@ -413,7 +396,6 @@ const FISHING_GUIDE_IMAGES = Object.freeze([
   Object.freeze({ title: "③ 钓点解锁条件", filename: "03-location-unlocks.jpg" }),
   Object.freeze({ title: "④ 图鉴与等级奖励", filename: "04-dex-level-rewards.jpg" }),
   Object.freeze({ title: "⑤ 水路遭遇玩法", filename: FISHING_ENCOUNTER_GUIDE_FILE }),
-  Object.freeze({ title: "⑥ 海域指南", filename: "06-waters.jpg" }),
 ]);
 const FISHING_GUIDE_LOCK_TTL_SECONDS = 5 * 60;
 
@@ -629,8 +611,6 @@ export default class Fishing extends plugin {
 
     if (attackResult.tensionGain > 0) {
       effectMessages.push(`⚡ ${mechanic.name}令张力骤增 ${attackResult.tensionGain} 点`);
-    } else if (mechanic.type === "mirror_tide") {
-      effectMessages.push(`🪞 鲛皇潜入自己的倒影，额外游远 ${mechanic.distance} 点`);
     }
 
     if (attackResult.heal > 0) {
@@ -682,7 +662,7 @@ export default class Fishing extends plugin {
       if (tensionBroken) reasons.push("⚡ 张力达到极限");
       if (state.distance >= 100) reasons.push("🌊 首领逃回了深水区");
       if (tensionBroken) {
-        if (lineBreak?.saved) reasons.push(`${lineBreak.source}保住了【${state.lineConfig.name}】`);
+        if (lineBreak?.saved) reasons.push(`🌊 河神保住了【${state.lineConfig.name}】`);
         else if (lineBreak) reasons.push(`💔 失去了【${state.lineConfig.name}】`);
       }
       if (refundMsg) reasons.push(refundMsg.trim());
@@ -843,11 +823,7 @@ export default class Fishing extends plugin {
   // 河神垂青期间任何断线事件都只跑鱼不断线
   breakLineWithBlessing(state, fishingManager, userId, lineConfig) {
     if (state.hasRiverBless) {
-      return { saved: true, source: "🌊 河神的祝福" };
-    }
-    if (state.cast?.gear === "anchor" &&
-        withWaters(db, { group_id: fishingManager.groupId, user_id: userId }, protectLine)) {
-      return { saved: true, source: "⚓ 不沉者" };
+      return { saved: true };
     }
     fishingManager.breakLine(userId, lineConfig.id);
     return { saved: false };
@@ -857,7 +833,6 @@ export default class Fishing extends plugin {
   // 首领鱼饵没有市价，按寻宝鱼饵同价折算。失败仍旧失败——这笔钱只是把
   // 「这一竿的鱼饵成本」折现，让保线的收益方差拉大，与好运护符、雾灯区分开。
   grantRiverBlessRefund(e, state, fishingManager) {
-    if (!state.hasRiverBless) return "";
     const { value } = computeRiverBlessRefundValue(state, fishingManager);
     if (value <= 0) return "";
     new EconomyManager(e).addCoins(e, value, {
@@ -958,17 +933,6 @@ export default class Fishing extends plugin {
     state.fortuneBagManager = new FortuneBagManager(e);
 
     try {
-      const isBossBait = baitConfig.boss_bait === true || baitConfig.id === BOSS_BAIT_ID;
-      const locationId = fishingManager.getFishingLocation(userId);
-      const locationConfig = getFishingLocationConfig(locationId);
-      // 抛竿时冻结配置与事件，先校验隐藏首领，避免未解锁就扣掉鱼饵或体力。
-      const cast = withWaters(db, e, ctx => castSnapshot(ctx, locationId, baitConfig.id), { now: state.startTime });
-      if (isBossBait && locationId === "ferry" && !hasFerryBoss(cast)) {
-        state.cleanup();
-        await e.reply("镜面鲛皇还未现身。本群达成「第七人」结局后可挑战，或先更换普通鱼饵。未消耗鱼饵和体力。", 10);
-        return true;
-      }
-      state.cast = cast;
       const staminaResult = fishingManager.consumeFishingStamina(userId);
       if (!staminaResult.success) {
         state.cleanup();
@@ -983,7 +947,10 @@ export default class Fishing extends plugin {
       }
       state.baitConsumed = true;
       const baitQuality = baitConfig.quality || 1;
+      const isBossBait = baitConfig.boss_bait === true || baitConfig.id === BOSS_BAIT_ID;
       const pondWeather = getWeatherByTime();
+      const locationId = fishingManager.getFishingLocation(userId);
+      const locationConfig = getFishingLocationConfig(locationId);
 
       const nightmareStatus = fishingManager.getNightmareStatus(userId);
 
@@ -1014,7 +981,7 @@ export default class Fishing extends plugin {
       const effectiveWeather = buffFlags.hasFogLamp ? "雾" : pondWeather.name;
       const environment = getFishingEnvironmentModifiers(locationId, effectiveWeather);
       const selectedFish = isBossBait
-        ? selectBossFromData(locationId === "ferry" ? FERRY_FISH : fishData, { location: locationId })
+        ? selectBossFromData(fishData, { location: locationId })
         : await selectRandomFish(
           baitQuality,
           fishingManager,
@@ -1032,7 +999,6 @@ export default class Fishing extends plugin {
             zeroWeightRarities: buffFlags.hasFogLamp ? FOG_LAMP_ZERO_RARITIES : [],
             fortuneBagManager: state.fortuneBagManager,
             sessionId: state.id,
-            cast,
           },
         );
       state.fish = selectedFish;
@@ -1052,10 +1018,8 @@ export default class Fishing extends plugin {
         );
       }
       // 许愿签由本次咬钩无条件消耗；只有垃圾至传说的非首领鱼会被强制为异色。
-      const starlit = cast.gear === "astral" && isNight(cast.hour) && !isBossBait;
-      const shinyResult = resolveKoiWishShiny(selectedFish, koiWishConsumed, starlit ? () => Math.random() / 2 : Math.random);
+      const shinyResult = resolveKoiWishShiny(selectedFish, koiWishConsumed);
       selectedFish.isShiny = shinyResult.isShiny;
-      applyTideAppearance(selectedFish, cast);
       state.koiWishApplied = shinyResult.koiWishApplied;
       if (selectedFish.isShiny) {
         // selectedFish 是本次会话的浅拷贝，抬高难度不会污染 fish.json。
@@ -1070,9 +1034,6 @@ export default class Fishing extends plugin {
       );
 
       const buffNotes = [
-        cast.events.length && !isBossBait ? `\n🌊 ${cast.events.map(event => event.name).join(" · ")}` : "",
-        cast.gear ? `\n🪝 挂件 · ${gearInfo(cast.gear)?.name}` : "",
-        cast.title || cast.skin ? `\n✨ ${[cast.title, cast.skin].filter(Boolean).join(" · ")}` : "",
         buffFlags.hasLucky ? "\n🍀 好运护符生效中" : "",
         buffFlags.hasFogLamp
           ? "\n🌫️ 雾灯生效中"
@@ -1371,7 +1332,7 @@ export default class Fishing extends plugin {
           segment.at(ownerId),
           `的鱼雷！\n`,
           lineBreak.saved
-            ? `${lineBreak.source}护住了鱼线，只有耳朵嗡嗡作响！${refundMsg}`
+            ? `🌊 河神的祝福护住了鱼线，只有耳朵嗡嗡作响！${refundMsg}`
             : `🧵 鱼线被炸断了！`,
           `${damageResult.msg}\n`,
           priceBoostApplied
@@ -1420,7 +1381,7 @@ export default class Fishing extends plugin {
             `🌊 巨大的力量传来！\n`,
             fish.isFortuneBag ? "" : `😱 这到底是个什么庞然大物！？(${fishWeight})\n`,
             lineBreak.saved
-              ? `💥 鱼线发出濒死的悲鸣，却奇迹般撑住了！\n${lineBreak.source}护住了【${lineConfig.name}】，但鱼还是跑了...${damageResult.msg}${refundMsg}`
+              ? `💥 鱼线发出濒死的悲鸣，却奇迹般撑住了！\n🌊 河神的祝福护住了【${lineConfig.name}】，但鱼还是跑了...${damageResult.msg}${refundMsg}`
               : `💥 啪！鱼线瞬间崩断了！\n🧵 【${lineConfig.name}】牺牲了...${damageResult.msg}`,
           ]);
 
@@ -1443,7 +1404,7 @@ export default class Fishing extends plugin {
             `😫 还是没能坚持住，鱼脱钩了...\n`,
             fish.isFortuneBag ? "" : `👋 鱼大摇大摆地游走了(${fishWeight})\n`,
             lineBreak.saved
-              ? `${lineBreak.source}护住了【${lineConfig.name}】！${damageResult.msg}${refundMsg}`
+              ? `🌊 河神的祝福护住了【${lineConfig.name}】！${damageResult.msg}${refundMsg}`
               : `🧵 失去了【${lineConfig.name}】${damageResult.msg}`,
             formatShinyEscape(fish),
           ]);
@@ -1501,7 +1462,7 @@ export default class Fishing extends plugin {
             `💥 啪！用力过猛了！\n`,
             `😫 鱼挣脱了，大力没能出奇迹...\n`,
             lineBreak.saved
-              ? `${lineBreak.source}护住了【${lineConfig.name}】！`
+              ? `🌊 河神的祝福护住了【${lineConfig.name}】！`
               : `🧵 鱼线应声而断，失去了【${lineConfig.name}】`,
             formatShinyEscape(fish),
           ]);
@@ -1560,7 +1521,7 @@ export default class Fishing extends plugin {
         state.bossLastPlayerAttackAt = now;
         state.fightingRounds += 1;
         // 「攻」只读取当前鱼竿实际控制力，不叠加钓鱼等级隐藏战力。
-        const damage = rollBossPlayerDamage(updatedControl, Math.random, { dawn: state.cast?.gear === "dawn" });
+        const damage = rollBossPlayerDamage(updatedControl);
         state.bossHp = Math.max(0, state.bossHp - damage);
 
         if (state.bossHp <= 0 && state.bossAttackTimer) {
@@ -1625,7 +1586,7 @@ export default class Fishing extends plugin {
             `⚡ 线绷得太紧，鱼趁机挣脱了！\n`,
             `😓 下次记得适时放松哦...\n`,
             lineBreak.saved
-              ? `${lineBreak.source}护住了【${lineConfig.name}】！`
+              ? `🌊 河神的祝福护住了【${lineConfig.name}】！`
               : `🧵 鱼线断掉了，失去了【${lineConfig.name}】`,
             formatShinyEscape(fish),
           ]);
@@ -2116,9 +2077,9 @@ export default class Fishing extends plugin {
     const isShiny = Boolean(fish.isShiny);
     // 异色优先取虹光/金色图；生成失败则回退原图。图片资源缺失时不带图，避免整条消息发送失败
     let fishImagePath = null;
-    if (isShiny || fish.gilded) {
+    if (isShiny) {
       try {
-        fishImagePath = await getShinyFishImagePath(fish.id, { gilded: Boolean(fish.gilded) });
+        fishImagePath = await getShinyFishImagePath(fish.id);
       } catch (err) {
         logger.warn(`[钓鱼] 生成异色图失败，回退原图: ${err.message}`);
       }
@@ -2127,11 +2088,7 @@ export default class Fishing extends plugin {
     const fishImageSegment = fs.existsSync(fishImagePath)
       ? segment.image(`file:///${fishImagePath}`)
       : "";
-    const shinyNameTag = isShiny ? "🌈异色·" : fish.gilded ? "✨金纹·" : "";
-    const waters = {
-      cast: state.cast, fish, baitId: state.baitConfig.id, perfect: Boolean(state.isPerfect),
-      crown: isCrownWeight(fish), sender: e.sender,
-    };
+    const shinyNameTag = isShiny ? "🌈异色·" : "";
     const economyManager = new EconomyManager(e);
     const settlement = new FishingSettlementService(e);
     const isPerfect = Boolean(state.isPerfect);
@@ -2180,10 +2137,11 @@ export default class Fishing extends plugin {
         }
         // 深渊猎手每次独立判定完整免疫；未触发时照常结算断线与噩梦效果。
         const immunity = fishingManager.rollNightmareImmunity(userId);
-        waters.hunt = Boolean(state.cast?.hunt || fish.id === BLOOD_EEL.id);
-        const immunityTriggered = Boolean(immunity.immune || waters.hunt);
-        const protection = immunityTriggered ? null : this.breakLineWithBlessing(state, fishingManager, userId, lineConfig);
-        const lineSaved = immunityTriggered || protection.saved;
+        const immunityTriggered = Boolean(immunity.immune);
+        const lineSaved = immunityTriggered || Boolean(state.hasRiverBless);
+        if (!lineSaved) {
+          fishingManager.breakLine(userId, lineConfig.id);
+        }
 
         const effectResult = immunityTriggered
           ? {
@@ -2209,8 +2167,8 @@ export default class Fishing extends plugin {
           : "";
         const lineResultMsg = lineSaved
           ? (immunityTriggered
-            ? `🗡️ ${waters.hunt ? "血月狩猎" : "猎魔守护"}完全隔绝了这次噩梦，鱼线安然无恙！\n`
-            : `${protection.source}护住了鱼线！${refundMsg}\n`)
+            ? `🗡️ 猎魔守护完全隔绝了这次噩梦，鱼线安然无恙！\n`
+            : `🌊 河神的祝福护住了鱼线！${refundMsg}\n`)
           : `💥 崩！鱼线被扯断了！\n🧵 失去了【${lineConfig.name}】\n`;
         const settleResult = settlement.settleAttempt({
           sessionId: state.id,
@@ -2223,9 +2181,8 @@ export default class Fishing extends plugin {
           weight: fish.actualWeight,
           accrueGhostInterest: !effectResult.ghostLoanIssued,
           ghostLoanIssued: effectResult.ghostLoanIssued,
-          waters,
         });
-        const dexProgress = getDexProgress(fishingManager, userId, settleResult, fish.id);
+        const dexProgress = getDexProgress(fishingManager, userId, settleResult);
 
         await e.reply([
           `😱 钓到了... 糟糕！是【${fish.name}】！\n`,
@@ -2241,7 +2198,6 @@ export default class Fishing extends plugin {
               return ghostSettle ? "\n" + ghostSettle : "";
             })() +
             formatCatchTail(expGain, isPerfect, settleResult, dexProgress),
-          settleResult.watersMsg,
         ]);
         return true;
       }
@@ -2249,14 +2205,13 @@ export default class Fishing extends plugin {
       // 宝藏稀有度渔获＝钓点专属宝箱，整箱放进背包，之后用「#开宝箱」开启
       if (fish.isTreasure || fish.rarity === "宝藏") {
         const addResult = settlement.settleInventoryCatch({
-          waters,
           sessionId: state.id,
           fishId: fish.id,
           rodId: rodConfig.id,
           expGain,
           weight: fish.actualWeight,
         });
-        const dexProgress = getDexProgress(fishingManager, userId, addResult, fish.id);
+        const dexProgress = getDexProgress(fishingManager, userId, addResult);
         const newMastery = fishingManager.getRodMastery(userId, rodConfig.id);
 
         await e.reply([
@@ -2266,8 +2221,7 @@ export default class Fishing extends plugin {
           `📊 稀有度：${rarity.color}${fish.rarity}${weatherTag}\n`,
           `📈 熟练度：${newMastery}\n`,
           encounterMsg,
-          `🗝️ 宝箱已放入背包。${formatCatchTail(expGain, isPerfect, addResult, dexProgress)}`,
-          addResult.watersMsg,
+          `🗝️ 宝箱已放入背包，发送「#开宝箱」开启它！${formatCatchTail(expGain, isPerfect, addResult, dexProgress)}`,
         ]);
         return true;
       }
@@ -2295,13 +2249,11 @@ export default class Fishing extends plugin {
         (fish.rarity === "垃圾" || (fish.base_price > 0 && price > 0))
         ? (state.wealthBonus || 0) : 0;
       // 异色属于鱼本身的价格，先乘异色再加财神，财神金额不吃异色倍率。
-      const extraSalmon = salmonBonus(fish, state.cast);
-      const finalPrice = applyEncounterReward(Math.round((price * shinyMultiplier + wealthBonus) * buffMultiplier * merchantMultiplier), encounterMultiplier) + extraSalmon;
+      const finalPrice = applyEncounterReward(Math.round((price * shinyMultiplier + wealthBonus) * buffMultiplier * merchantMultiplier), encounterMultiplier);
       // 王冠只看真实重量在本鱼种区间的位置；好运护符钓起的同样计入。
       const isCrown = isCrownWeight(fish);
 
       const settleResult = settlement.settleCoinCatch({
-        waters,
         sessionId: state.id,
         fishId: fish.id,
         earnings: finalPrice,
@@ -2315,7 +2267,7 @@ export default class Fishing extends plugin {
         rewardItemId: bossReward?.rewardItemId || null,
         rewardItemCount: bossReward?.rewardItemCount || 0,
       });
-      const dexProgress = getDexProgress(fishingManager, userId, settleResult, fish.id);
+      const dexProgress = getDexProgress(fishingManager, userId, settleResult);
       const recordMsg = await formatGroupRecordMsg(e, settleResult);
       const newMastery = fishingManager.getRodMastery(userId, rodConfig.id);
 
@@ -2385,11 +2337,9 @@ export default class Fishing extends plugin {
         merchantMsg,
         encounterMsg,
         bossRewardMsg,
-        extraSalmon ? `🐟 另带一尾鲑鱼，${extraSalmon} 币已计入本竿总价。\n` : "",
         debtPenaltyMsg,
         debtMsg,
         `${earningsMsg}${formatCatchTail(expGain, isPerfect, settleResult, dexProgress)}${recordMsg}`,
-        settleResult.watersMsg,
       ];
       await e.reply(resultMsg);
       return true;
@@ -2476,7 +2426,6 @@ export default class Fishing extends plugin {
             { text: "🗺️ 钓点解锁条件" },
             { text: "🎁 图鉴与等级奖励" },
             { text: "🌊 水路遭遇玩法" },
-            { text: "🐋 海域指南" },
           ],
         },
       );
@@ -2519,9 +2468,7 @@ export default class Fishing extends plugin {
     const unlocks = fishingManager.getFishingLocationUnlocks(e.user_id);
     const dexProgress = fishingManager.getLocationDexProgress(e.user_id);
     try {
-      const image = await createFishingLocationImage({
-        currentId, unlocks, dexProgress, ferryOpen: fishingManager.ferryOpen(e.user_id),
-      });
+      const image = await createFishingLocationImage({ currentId, unlocks, dexProgress });
       await e.reply(segment.image(image));
     } catch (err) {
       logger.error(`[钓点列表] 生成图片失败: ${err.stack || err}`);
@@ -2535,11 +2482,11 @@ export default class Fishing extends plugin {
     const targetName = e.msg.match(/^#?(前往|切换)钓点\s*(.+)$/)[2].trim();
     const fishingManager = new FishingManager(e.group_id);
 
-    const entry = Object.entries(FISHING_DESTINATIONS).find(
+    const entry = Object.entries(FISHING_LOCATIONS).find(
       ([, config]) => config.name === targetName,
     );
     if (!entry) {
-      const validNames = Object.values(FISHING_DESTINATIONS).map((config) => config.name).join("、");
+      const validNames = Object.values(FISHING_LOCATIONS).map((config) => config.name).join("、");
       await e.reply(`找不到钓点【${targetName}】\n可选钓点：${validNames}`, 10);
       return true;
     }
@@ -2552,15 +2499,12 @@ export default class Fishing extends plugin {
 
     const unlockStatus = fishingManager.getFishingLocationUnlockStatus(e.user_id, locationId);
     if (!unlockStatus.unlocked) {
-      if (locationId === "ferry") {
-        await e.reply("🔒 全群完成「第七个倒影」任一结局后开放无灯渡。", 10);
-        return true;
-      }
       const requiredLocation = FISHING_LOCATIONS[unlockStatus.requiredLocationId];
       await e.reply(
         `🔒 ${locationConfig.emoji}【${locationConfig.name}】尚未解锁\n` +
         `需要【${requiredLocation.name}】专属图鉴收录 ${unlockStatus.required} 种，当前 ${unlockStatus.collected}/${unlockStatus.required}\n` +
-        `还差 ${unlockStatus.required - unlockStatus.collected} 种，通用鱼不计入。`,
+        `还差 ${unlockStatus.required - unlockStatus.collected} 种；通用鱼不计入。\n` +
+        `发送「#钓鱼图鉴 ${requiredLocation.name}」查看缺失条目。`,
         10
       );
       return true;
@@ -2573,12 +2517,13 @@ export default class Fishing extends plugin {
     }
 
     if (!fishingManager.setFishingLocation(e.user_id, locationId)) {
-      await e.reply("钓点尚未解锁。", 10);
+      await e.reply("钓点尚未解锁，请发送「#钓点」查看专属图鉴进度。", 10);
       return true;
     }
     await e.reply(
       `🚶 收拾好装备，来到了${locationConfig.emoji}【${locationConfig.name}】\n` +
-      locationConfig.description
+      `${locationConfig.description}\n` +
+      `🎣 发送「钓鱼」开始垂钓吧~`
     );
     return true;
   });
@@ -2626,8 +2571,7 @@ export default class Fishing extends plugin {
     fishingManager.equipBait(e.user_id, bait.id);
     await e.reply(
       `🪱 饵料挂好啦！当前使用【${bait.name}】，库存 ${count} 个。` +
-      (bait.boss_bait ? "\n🔱 下一竿呼出当前钓点首领，无灯渡需先达成「第七人」。" :
-        bait.story_bait ? "\n🌙 同品质的事件限定鱼和渡口鱼权重变为三倍。" : "")
+      (bait.boss_bait ? "\n🔱 下一竿必定呼出当前钓点首领。" : "")
     );
     return true;
   });
@@ -2669,7 +2613,6 @@ export default class Fishing extends plugin {
     const equippedLineId = fishingManager.getEquippedLine(userId);
     const equippedBaitId = fishingManager.getEquippedBait(userId);
     const equipment = [];
-    const profile = readProfile(db, groupId, userId);
 
     const rodConfig = equippedRodId ? fishingManager.getRodConfig(equippedRodId) : null;
     if (rodConfig) {
@@ -2677,8 +2620,7 @@ export default class Fishing extends plugin {
       const durability = fishingManager.getRodDurabilityInfo(userId, equippedRodId);
       equipment.push({
         id: equippedRodId,
-        name: profile.skin ? `${profile.skin} · ${rodConfig.name}` : rodConfig.name,
-        skin: profile.skin,
+        name: rodConfig.name,
         handler: "fishing_rod",
         details: [
           `熟练度 ${mastery}`,
@@ -2718,9 +2660,6 @@ export default class Fishing extends plugin {
     }
 
     const effects = [];
-    const gear = gearInfo(profile.equipped);
-    if (gear) effects.push({ icon: "🪝", name: gear.name, detail: gear.effect, tone: "positive" });
-    if (profile.title) effects.push({ icon: "🎖️", name: profile.title, detail: "海域称号", tone: "positive" });
     const formatEffectTime = (ttl) => {
       const minutes = Math.max(1, Math.ceil(ttl / 60));
       if (minutes < 60) return `${minutes} 分钟`;
@@ -2864,7 +2803,7 @@ export default class Fishing extends plugin {
     const balance = economyManager.getCoins(e);
 
     const dangerousTorpedoes = fishingManager.getAvailableTorpedoCount(userId, locationId);
-    // 每个钓点各能埋一枚，面板按「先埋的先到期」的顺序汇总。
+    // 每个钓点各能埋一枚，最多同时六枚，面板按「先埋的先到期」的顺序汇总。
     const deployedTorpedoes = fishingManager.getUserTorpedoes(userId).map((item) => ({
       locationName: getFishingLocationConfig(item.location)?.name || item.location,
       ready: Date.now() >= item.readyAt,
@@ -2950,11 +2889,11 @@ export default class Fishing extends plugin {
     const dexArg = e.msg.replace(/^#?钓鱼(图鉴|记录)/, "").trim();
     let dexLocationId = null;
     if (dexArg && !/^\d+$/.test(dexArg)) {
-      const entry = Object.entries(FISHING_DESTINATIONS).find(
+      const entry = Object.entries(FISHING_LOCATIONS).find(
         ([, config]) => config.name === dexArg,
       );
       if (!entry) {
-        const validNames = Object.values(FISHING_DESTINATIONS).map((config) => config.name).join("、");
+        const validNames = Object.values(FISHING_LOCATIONS).map((config) => config.name).join("、");
         await e.reply(`找不到钓点【${dexArg}】\n可选钓点：${validNames}`, 10);
         return true;
       }
@@ -2962,8 +2901,7 @@ export default class Fishing extends plugin {
     }
     const dexLocationConfig = dexLocationId ? getFishingLocationConfig(dexLocationId) : null;
     // 指定钓点时只列该钓点专属鱼（含跨钓点鱼），通用鱼哪儿都能钓到，不占钓点图鉴的分母。
-    const dexFishData = dexLocationId === "ferry" ? FERRY_FISH :
-      dexLocationId ? getLocationExclusiveFish(dexLocationId) : fishData;
+    const dexFishData = dexLocationId ? getLocationExclusiveFish(dexLocationId) : fishData;
 
     const targetId = e.user_id;
     const fishingManager = new FishingManager(e.group_id);
@@ -3090,14 +3028,10 @@ export default class Fishing extends plugin {
     let locationId = new FishingManager(e.group_id).getFishingLocation(e.user_id);
     let message = (e.match?.[1] || "").trim();
     // 留言前的完整钓点名指定投放地点，省略时使用玩家当前钓点。
-    const target = Object.entries(FISHING_DESTINATIONS).find(([, config]) => message.startsWith(config.name));
+    const target = Object.entries(FISHING_LOCATIONS).find(([, config]) => message.startsWith(config.name));
     if (target) {
       locationId = target[0];
       message = message.slice(target[1].name.length).trim();
-    }
-    if (locationId === "ferry" && !new FishingManager(e.group_id).ferryOpen(e.user_id)) {
-      await e.reply("无灯渡尚未开放，需全群完成「第七个倒影」任一结局。", 10);
-      return true;
     }
     let image;
     try {
@@ -3163,7 +3097,7 @@ export default class Fishing extends plugin {
         `💣 嘿嘿嘿... 鱼雷已悄悄投放到${location.emoji}【${location.name}】！\n`,
         `🎯 这 ${Math.round(TORPEDO_ARM_DURATION_MS / 3600000)} 小时里它是个陷阱，` +
         `被同钓点的其他人钓中就会当场炸开。\n`,
-        `⏰ ${formatDetonateCountdown(result.readyAt)}后可自行引爆。\n`,
+        `⏰ ${formatDetonateCountdown(result.readyAt)}后可发送「#引爆鱼雷」自行引爆。\n`,
         `📊 当前钓点共有 ${locationTorpedoes} 枚鱼雷潜伏中\n`,
         `🧭 你在所有钓点共埋了 ${ownTorpedoes} 枚鱼雷`,
       ]);
@@ -3176,7 +3110,7 @@ export default class Fishing extends plugin {
         message = `💣 你在${location.emoji}【${location.name}】投放的鱼雷还没引爆！\n` +
           "每个钓点只能埋一枚，" +
           (ready
-            ? "可以先引爆它，或者换个钓点再埋~"
+            ? "先发送「#引爆鱼雷」清掉它，或者换个钓点再埋~"
             : `等它炸了、${formatDetonateCountdown(result.readyAt)}后引爆，或者换个钓点再埋~`);
       }
       await e.reply(message, 10);
@@ -3196,11 +3130,11 @@ export default class Fishing extends plugin {
     const targetName = (e.msg.match(/^#?(引爆|起爆)鱼雷\s*(\S*)$/)?.[2] || "").trim();
     let targetLocationId;
     if (targetName) {
-      const entry = Object.entries(FISHING_DESTINATIONS).find(
+      const entry = Object.entries(FISHING_LOCATIONS).find(
         ([, config]) => config.name === targetName,
       );
       if (!entry) {
-        const validNames = Object.values(FISHING_DESTINATIONS).map((config) => config.name).join("、");
+        const validNames = Object.values(FISHING_LOCATIONS).map((config) => config.name).join("、");
         await e.reply(`找不到钓点【${targetName}】\n可选钓点：${validNames}`, 10);
         return true;
       }
@@ -3216,8 +3150,8 @@ export default class Fishing extends plugin {
       const hint = others.length
         ? `\n📍 你的鱼雷埋在：${others
           .map((item) => getFishingLocationConfig(item.location)?.name || item.location)
-          .join("、")}`
-        : "";
+          .join("、")}\n发送「#引爆鱼雷 钓点名」可远程引爆。`
+        : "\n先发送「#投放鱼雷」埋一枚吧！";
       await e.reply(
         `💣 ${armedLocation?.emoji || ""}【${armedLocation?.name || "该钓点"}】没有你的鱼雷~${hint}`,
         10,
@@ -3331,7 +3265,7 @@ export default class Fishing extends plugin {
 
     let data;
     if (fishName) {
-      const fish = [...fishData, ...TIDE_FISH].find((item) => item.name === fishName);
+      const fish = fishData.find((item) => item.name === fishName);
       if (!fish) {
         await e.reply(`找不到鱼种【${fishName}】，请填写图鉴里的完整鱼名。`, 10);
         return true;

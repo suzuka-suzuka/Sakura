@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { plugindata, pluginresources } from "../path.js";
 
@@ -35,34 +34,29 @@ async function measureMeanSaturation(imagePath) {
   return alphaSum > 0 ? satSum / alphaSum : 0;
 }
 
-async function generateShinyImage(sourcePath, targetPath, gilded = false) {
-  const saturation = gilded ? 0 : await measureMeanSaturation(sourcePath);
+async function generateShinyImage(sourcePath, targetPath) {
+  const saturation = await measureMeanSaturation(sourcePath);
   const pipeline = saturation < SHINY_SATURATION_THRESHOLD
     ? sharp(sourcePath).tint(SHINY_GOLD_TINT).modulate({ brightness: SHINY_GOLD_BRIGHTNESS })
     : sharp(sourcePath).modulate({ hue: SHINY_HUE_DEGREES });
   // 先写临时文件再改名，避免并发结算读到半张图
-  const tempPath = `${targetPath}.${randomUUID()}.tmp`;
-  try {
-    await pipeline.png().toFile(tempPath);
-    await fs.promises.rename(tempPath, targetPath);
-  } finally {
-    await fs.promises.rm(tempPath, { force: true });
-  }
+  const tempPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  await pipeline.png().toFile(tempPath);
+  await fs.promises.rename(tempPath, targetPath);
 }
 
 // 返回异色图路径；底图缺失返回 null，生成失败抛错由调用方兜底
-export async function getShinyFishImagePath(fishId, { gilded = false } = {}) {
+export async function getShinyFishImagePath(fishId) {
   const overridePath = path.join(overrideDir, `${fishId}.png`);
-  if (!gilded && fs.existsSync(overridePath)) return overridePath;
+  if (fs.existsSync(overridePath)) return overridePath;
 
   const basePath = path.join(baseImageDir, `${fishId}.png`);
   if (!fs.existsSync(basePath)) return null;
 
-  // 黄金潮汐仅染色，不占用异色缓存或异色图鉴。
-  const cachePath = path.join(cacheDir, `${fishId}${gilded ? ".gold" : ""}.png`);
+  const cachePath = path.join(cacheDir, `${fishId}.png`);
   if (!fs.existsSync(cachePath)) {
     await fs.promises.mkdir(cacheDir, { recursive: true });
-    await generateShinyImage(basePath, cachePath, gilded);
+    await generateShinyImage(basePath, cachePath);
   }
   return cachePath;
 }

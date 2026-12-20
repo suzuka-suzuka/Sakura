@@ -3,8 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { GroupDataCleaner, dataCleanupGuards, canDeleteGroupData } from '../lib/GroupDataCleaner.js';
 
@@ -29,15 +27,10 @@ function fixture(t, bots = [bot()], options = {}) {
     logger: { info() {}, warn() {} }, ...options });
   const seed = (group = 100, user = 1) => {
     for (const table of cleaner.tables()) {
-      // 海域剧情按群保存，成员共享同一行。
-      if (table.name === 'fishing_waters' && count(table.name, group)) continue;
       const required = db.prepare(`PRAGMA table_info("${table.name}")`).all().filter(column => column.notnull && column.dflt_value == null);
       const values = Object.fromEntries(required.map(column => [column.name,
         column.name === 'group_id' ? String(group) : MEMBER_IDS.has(column.name) ? String(user) : column.type === 'TEXT' ? 'fixture' : 1]));
       if (table.name === 'fishing_attempts') values.session_id = `${group}-${user}`;
-      if (table.name === 'fishing_journey') values.fish_no = db.prepare(
-        'SELECT id FROM fishing_specimens WHERE group_id = ? AND user_id = ?'
-      ).get(String(group), String(user)).id;
       if (table.name === 'red_packet_claims') values.packet_id = db.prepare(
         'SELECT id FROM red_packets WHERE group_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1'
       ).get(String(group), String(user)).id;
@@ -223,18 +216,7 @@ test('同时触发多个账号的定时核对时只运行一轮', async t => {
   assert.equal(f.count('economy'), 0);
 });
 
-test('插件仅每天凌晨 4 点核对，退群和账号记录事件不触发清理', async t => {
-  // Node 20/22 默认不提供 VM 模块。普通 node --test 下只为这一项启用该选项，
-  // 继续在隔离的模块中验证真实插件，不能直接导入会连接玩家库的 DataCleanup.js。
-  if (!vm.SourceTextModule && !process.execArgv.includes('--experimental-vm-modules')) {
-    const env = { ...process.env };
-    delete env.NODE_TEST_CONTEXT;
-    const child = spawnSync(process.execPath, [
-      '--experimental-vm-modules', `--test-name-pattern=^${t.name}$`, fileURLToPath(import.meta.url),
-    ], { env, encoding: 'utf8', windowsHide: true, timeout: 30000 });
-    assert.equal(child.status, 0, child.error?.message || child.stdout + child.stderr);
-    return;
-  }
+test('插件仅每天凌晨 4 点核对，退群和账号记录事件不触发清理', async () => {
   const calls = [], eventPatterns = [], context = vm.createContext({
     plugin: class { constructor(options) { Object.assign(this, options); } }, logger: {},
     OnEvent: (pattern, callback) => { eventPatterns.push(pattern); return Object.assign(callback, { pattern }); },

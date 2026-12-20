@@ -555,8 +555,7 @@ export default class FishingUiImageGenerator extends EconomyImageGenerator {
       border: `${meta.color}45`,
       radius: 22,
     })
-    const skinId = { 樱灯归航: "tide_rod_sakura", 吞星流光: "tide_rod_cosmos" }[item.skin]
-    await this.drawItemImage(ctx, skinId || item.id, x + (width - 104) / 2, y + 20, 104, meta.icon)
+    await this.drawItemImage(ctx, item.id, x + (width - 104) / 2, y + 20, 104, meta.icon)
     ctx.fillStyle = COLORS.text
     ctx.font = `bold 22px ${this.fontFamily}`
     ctx.textAlign = "center"
