@@ -180,6 +180,16 @@ class DB {
         PRIMARY KEY (group_id, user_id, location)
       );
 
+      -- 首领挑战最高通关档位（1 困难、2 极难）；普通是否通关看 fishing_counts 的成功次数。
+      CREATE TABLE IF NOT EXISTS fishing_boss_progress (
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        boss_id TEXT NOT NULL,
+        best_tier INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, user_id, boss_id)
+      );
+
       CREATE TABLE IF NOT EXISTS fishing_attempts (
         session_id TEXT PRIMARY KEY,
         group_id TEXT NOT NULL,

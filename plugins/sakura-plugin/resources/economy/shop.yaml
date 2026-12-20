@@ -145,7 +145,7 @@ categories:
         type: consumable
         quality: 1
         boss_bait: true
-        description: 宝箱中偶尔出现的非卖品。在任意钓点使用，下一竿必定呼出当地首领。
+        description: 宝箱中偶尔出现的非卖品。发送「#挑战首领 [普通/困难/极难]」消耗一个，挑战当前钓点首领。
 
   special_tools:
     name: "✨ 特殊道具"

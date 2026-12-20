@@ -57,7 +57,7 @@ export const BOSS_ATTACK_INTERVAL_MS = 5000;
 // 玩家「攻」指令的冷却时间为 5 秒。
 export const BOSS_PLAYER_ATTACK_COOLDOWN_MS = 5000;
 export const BOSS_FIGHT_TIMEOUT_MS = 60 * 1000;
-// 六名首领共用同一拉距门槛；为满传说竿、熟练20的战中损耗预留余量。
+// 六名首领共用同一拉距门槛；为满传说竿、熟练30的战中损耗预留余量（全胜验收见 scripts/fishing-boss-balance.mjs）。
 // 该基准必须通过全胜验收，强度差异由反击机制体现。
 export const BOSS_BASE_DIFFICULTY = 215;
 export const BOSS_PLAYER_CONTROL_DAMAGE_DIVISOR = 6;
@@ -212,6 +212,74 @@ export function getBossFightTimeoutMs(fish) {
     : BOSS_FIGHT_TIMEOUT_MS;
 }
 
+// 挑战档位写在首领的会话副本上；原始 fish.json 数据没有这个字段，按 1 倍处理。
+export function getBossAttackEffectMultiplier(boss) {
+  const value = Number(boss?.attack_effect_multiplier);
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+// 首领挑战档位。普通就是原来的首领，数值不变；往上每档多一条规则。
+// 困难度加成会被熟练度抵消，所以都按熟练度封顶（+50 控制力）、秘银线、每秒操作一次标定，
+// 每档对应一个装备阶段：困难看满耐久传说之竿（约 72%，熟练度 80 只剩约 25%），
+// 极难看星穹御灵竿（约 48%；传说之竿约 6%，耐久太少，反击一路削控制力）。
+// 奖励让对应阶段的玩家每个首领鱼饵的期望收益不低于普通（已扣张力断线丢秘银线），没到阶段的人打高档会亏。
+// 详见 docs/fishing-boss-durability-balance.md「挑战档位」，复算用 scripts/fishing-boss-balance.mjs --tiers。
+export const BOSS_CHALLENGE_TIERS = Object.freeze([
+  Object.freeze({
+    id: "normal", name: "普通", level: 0,
+    difficultyBonus: 0, attackEffectMultiplier: 1, rewardMultiplier: 1, rewardChestCount: 1,
+  }),
+  Object.freeze({
+    id: "hard", name: "困难", level: 1,
+    difficultyBonus: 50, attackEffectMultiplier: 1, rewardMultiplier: 1.5, rewardChestCount: 2,
+  }),
+  Object.freeze({
+    id: "extreme", name: "极难", level: 2,
+    difficultyBonus: 60, attackEffectMultiplier: 2, rewardMultiplier: 3, rewardChestCount: 6,
+  }),
+]);
+export const DEFAULT_BOSS_CHALLENGE_TIER = BOSS_CHALLENGE_TIERS[0];
+
+// 接受档位名或 id；空串是普通，认不出返回 null。
+export function getBossChallengeTier(value) {
+  const key = String(value ?? "").trim();
+  if (!key) return DEFAULT_BOSS_CHALLENGE_TIER;
+  return BOSS_CHALLENGE_TIERS.find((tier) => tier.name === key || tier.id === key) || null;
+}
+
+export function getBossChallengeTierByLevel(level) {
+  return BOSS_CHALLENGE_TIERS.find((tier) => tier.level === Number(level)) || null;
+}
+
+export function describeBossChallengeTierRules(tier) {
+  const rules = [];
+  if (tier?.difficultyBonus > 0) rules.push(`困难度 +${tier.difficultyBonus}`);
+  if (tier?.attackEffectMultiplier > 1) rules.push(`反击效果 ×${tier.attackEffectMultiplier}`);
+  return rules.join("，");
+}
+
+export function describeBossChallengeTierRewards(tier) {
+  const parts = [];
+  if (tier?.rewardMultiplier > 1) parts.push(`金币与经验 ×${tier.rewardMultiplier}`);
+  parts.push(`当地宝箱 ×${tier?.rewardChestCount || 1}`);
+  return parts.join("，");
+}
+
+// 返回首领的会话副本；异色的 1.25 倍困难度在档位之后再乘。
+export function applyBossChallengeTier(boss, tier = DEFAULT_BOSS_CHALLENGE_TIER) {
+  const safeTier = tier || DEFAULT_BOSS_CHALLENGE_TIER;
+  return {
+    ...boss,
+    difficulty: Math.max(0, Number(boss?.difficulty) || 0) + safeTier.difficultyBonus,
+    attack_effect_multiplier: safeTier.attackEffectMultiplier,
+    challenge_tier: safeTier.id,
+  };
+}
+
+export function getBossChallengeTierOfFish(fish) {
+  return getBossChallengeTier(fish?.challenge_tier) || DEFAULT_BOSS_CHALLENGE_TIER;
+}
+
 export function selectBossFromData(
   fishData,
   { location = DEFAULT_FISHING_LOCATION, random = Math.random } = {},
@@ -263,6 +331,24 @@ export function getBossAttackCooldownRemaining(
 export function resolveBossAttack(boss, random = Math.random, context = {}) {
   const attack = Math.max(1, Math.floor(Number(boss?.attack) || 1));
   const mechanic = boss?.boss_mechanic || {};
+  const result = resolveBaseBossAttack(mechanic, attack, random, context);
+  // 挑战档位放大反击的全部效果（竿损、拉远、张力、偷钱、回血），偷钱仍不超过余额。
+  const factor = getBossAttackEffectMultiplier(boss);
+  if (factor === 1) return result;
+  const scale = (value) => (value > 0 ? Math.max(1, Math.round(value * factor)) : 0);
+  const balance = Number(context?.coinBalance);
+  const scaledSteal = scale(result.coinSteal);
+  return {
+    ...result,
+    rodDamage: scale(result.rodDamage),
+    distanceGain: scale(result.distanceGain),
+    tensionGain: scale(result.tensionGain),
+    heal: scale(result.heal),
+    coinSteal: Number.isFinite(balance) ? Math.min(Math.max(0, Math.floor(balance)), scaledSteal) : scaledSteal,
+  };
+}
+
+function resolveBaseBossAttack(mechanic, attack, random, context) {
   // 鱼竿损伤会降低控制力和玩家伤害；鱼线只判承重和既有断线事件。
   const baseRodDamage = Math.max(1, Math.ceil(attack / 4));
   const result = {
@@ -1036,20 +1122,21 @@ export function calculateBossFishPrice(fish) {
   );
 }
 
-// 首领的金币、经验和当地宝箱组成独立奖励包；异色是唯一收益倍率例外。
+// 首领的金币、经验和当地宝箱组成独立奖励包；只有异色和挑战档位放大它。
 // 探囊鬼手偷的是战斗中的钱包余额，不参与这里的结算。
 export function calculateBossCatchReward(fish) {
   if (!isBossFish(fish)) throw new TypeError("只能结算首领渔获奖励");
   const shiny = Boolean(fish.isShiny);
+  const tier = getBossChallengeTierOfFish(fish);
   return {
     earnings: Math.round(
-      calculateBossFishPrice(fish) * (shiny ? SHINY_PRICE_MULTIPLIER : 1),
+      calculateBossFishPrice(fish) * (shiny ? SHINY_PRICE_MULTIPLIER : 1) * tier.rewardMultiplier,
     ),
     expGain: Math.max(1, Math.floor(
-      (Number(fish.boss_exp) || 1) * (shiny ? SHINY_EXP_MULTIPLIER : 1),
+      (Number(fish.boss_exp) || 1) * (shiny ? SHINY_EXP_MULTIPLIER : 1) * tier.rewardMultiplier,
     )),
     rewardItemId: String(fish.reward_chest_id || "").trim(),
-    rewardItemCount: 1,
+    rewardItemCount: tier.rewardChestCount,
   };
 }
 

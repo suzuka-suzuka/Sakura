@@ -3,7 +3,7 @@
     "rod": "rod_legendary",
     "durabilityRatio": 1,
     "lineCapacity": 210,
-    "mastery": 20,
+    "mastery": 30,
     "actionIntervalMs": 1000,
     "coinBalance": 1000,
     "shiny": false,
@@ -15,9 +15,9 @@
       "name": "绯樱鲤王",
       "winRate": 1,
       "winRatePerCast": 1,
-      "averageRodDamage": 7.016,
-      "winRodDamage": 7.016,
-      "winSeconds": 20.6593,
+      "averageRodDamage": 9.0176,
+      "winRodDamage": 9.0176,
+      "winSeconds": 23.5554,
       "averageCoinsLost": 0,
       "outcomes": {
         "win": 10000
@@ -28,10 +28,10 @@
       "name": "青柳猿王",
       "winRate": 1,
       "winRatePerCast": 1,
-      "averageRodDamage": 6,
-      "winRodDamage": 6,
-      "winSeconds": 20.4767,
-      "averageCoinsLost": 74.8553,
+      "averageRodDamage": 8,
+      "winRodDamage": 8,
+      "winSeconds": 23.3924,
+      "averageCoinsLost": 200.2289,
       "outcomes": {
         "win": 10000
       },
@@ -41,9 +41,9 @@
       "name": "雾甲鳄龟",
       "winRate": 1,
       "winRatePerCast": 1,
-      "averageRodDamage": 6,
-      "winRodDamage": 6,
-      "winSeconds": 21.5957,
+      "averageRodDamage": 8,
+      "winRodDamage": 8,
+      "winSeconds": 23.9997,
       "averageCoinsLost": 0,
       "outcomes": {
         "win": 10000
@@ -54,9 +54,9 @@
       "name": "赤潮锯鲨皇",
       "winRate": 1,
       "winRatePerCast": 1,
-      "averageRodDamage": 8.8065,
-      "winRodDamage": 8.8065,
-      "winSeconds": 20.8628,
+      "averageRodDamage": 10.4652,
+      "winRodDamage": 10.4652,
+      "winSeconds": 23.5884,
       "averageCoinsLost": 0,
       "outcomes": {
         "win": 10000
@@ -67,9 +67,9 @@
       "name": "海沟吞舟兽",
       "winRate": 1,
       "winRatePerCast": 1,
-      "averageRodDamage": 6,
-      "winRodDamage": 6,
-      "winSeconds": 20.2948,
+      "averageRodDamage": 10,
+      "winRodDamage": 10,
+      "winSeconds": 23.6035,
       "averageCoinsLost": 0,
       "outcomes": {
         "win": 10000
@@ -80,9 +80,9 @@
       "name": "星渊古龙",
       "winRate": 1,
       "winRatePerCast": 1,
-      "averageRodDamage": 6.8848,
-      "winRodDamage": 6.8848,
-      "winSeconds": 22.2616,
+      "averageRodDamage": 9.7342,
+      "winRodDamage": 9.7342,
+      "winSeconds": 27.7024,
       "averageCoinsLost": 0,
       "outcomes": {
         "win": 10000
@@ -96,8 +96,8 @@
       "cases": 35072,
       "wins": 35072,
       "failed": 0,
-      "maxSeconds": 44,
-      "maxRodDamage": 9,
+      "maxSeconds": 41,
+      "maxRodDamage": 10,
       "failures": []
     },
     {
@@ -105,8 +105,8 @@
       "cases": 35072,
       "wins": 35072,
       "failed": 0,
-      "maxSeconds": 42,
-      "maxRodDamage": 6,
+      "maxSeconds": 39,
+      "maxRodDamage": 8,
       "failures": []
     },
     {
@@ -115,7 +115,7 @@
       "wins": 35072,
       "failed": 0,
       "maxSeconds": 44,
-      "maxRodDamage": 6,
+      "maxRodDamage": 8,
       "failures": []
     },
     {
@@ -123,8 +123,8 @@
       "cases": 35072,
       "wins": 35072,
       "failed": 0,
-      "maxSeconds": 44,
-      "maxRodDamage": 10,
+      "maxSeconds": 39,
+      "maxRodDamage": 12,
       "failures": []
     },
     {
@@ -132,8 +132,8 @@
       "cases": 35072,
       "wins": 35072,
       "failed": 0,
-      "maxSeconds": 42,
-      "maxRodDamage": 6,
+      "maxSeconds": 39,
+      "maxRodDamage": 10,
       "failures": []
     },
     {
@@ -141,8 +141,8 @@
       "cases": 35072,
       "wins": 35072,
       "failed": 0,
-      "maxSeconds": 44,
-      "maxRodDamage": 8,
+      "maxSeconds": 41,
+      "maxRodDamage": 10,
       "failures": []
     }
   ]

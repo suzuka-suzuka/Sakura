@@ -135,7 +135,8 @@ export const menuGroups = [
   {
     id: "fishing", title: "钓鱼玩法", desc: "钓鱼、装备、鱼雷、职业和排行。",
     items: [
-      { name: "钓鱼", command: "#钓鱼", desc: "进行一次钓鱼；装备首领鱼饵时必定引出当前钓点首领。", costNote: "受装备/道具影响" },
+      { name: "钓鱼", command: "#钓鱼", desc: "进行一次钓鱼。", costNote: "受装备/道具影响" },
+      { name: "挑战首领", command: "#挑战首领 [普通|困难|极难]", desc: "消耗一个首领鱼饵挑战当前钓点首领；打赢上一档才能选下一档，档位越高奖励越多。", costNote: "需首领鱼饵" },
       { name: "装备鱼竿", command: "#装备鱼竿 <名称>", desc: "装备背包中的鱼竿。", costNote: "需拥有装备" },
       { name: "装备鱼饵", command: "#装备鱼饵 <名称>", desc: "装备背包中的鱼饵。", costNote: "需拥有鱼饵" },
       { name: "装备鱼线", command: "#装备鱼线 <名称>", desc: "装备背包中的鱼线。", costNote: "需拥有鱼线" },

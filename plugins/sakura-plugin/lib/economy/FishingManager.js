@@ -1164,8 +1164,21 @@ export default class FishingManager {
     return inventoryManager.getItemCount(baitId);
   }
 
+  // 首领鱼饵由「#挑战首领」直接消耗，不能挂在鱼钩上。
+  isBossBait(baitId) {
+    return Boolean(this.getBaitConfig(baitId)?.boss_bait);
+  }
+
+  // 背包里最便宜的普通鱼饵，没有就返回 null。
+  _pickFallbackBait(inventory) {
+    return this.getAllBaits()
+      .filter((bait) => !bait.boss_bait && inventory[bait.id] > 0)
+      .sort((a, b) => (a.price || 0) - (b.price || 0))[0]?.id || null;
+  }
+
   equipBait(userId, baitId) {
     userId = String(userId);
+    if (this.isBossBait(baitId)) return false;
     if (this.getBaitCount(userId, baitId) > 0) {
       this._ensureUser(userId);
       db.prepare('UPDATE fishing_stats SET bait = ? WHERE group_id = ? AND user_id = ?')
@@ -1180,14 +1193,18 @@ export default class FishingManager {
     const userData = this.getUserData(userId);
     if (!userData.bait) return null;
 
-    if (this.getBaitCount(userId, userData.bait) > 0) {
+    if (!this.isBossBait(userData.bait) && this.getBaitCount(userId, userData.bait) > 0) {
       return userData.bait;
     }
 
+    // 用完的鱼饵清空；改版前装备着的首领鱼饵卸回背包，换成最便宜的普通鱼饵。
+    const fallback = this.isBossBait(userData.bait)
+      ? this._pickFallbackBait(new InventoryManager(this.groupId, userId).getInventory())
+      : null;
     this._ensureUser(userId);
-    db.prepare('UPDATE fishing_stats SET bait = NULL WHERE group_id = ? AND user_id = ?')
-      .run(this.groupId, userId);
-    return null;
+    db.prepare('UPDATE fishing_stats SET bait = ? WHERE group_id = ? AND user_id = ?')
+      .run(fallback, this.groupId, userId);
+    return fallback;
   }
 
   consumeBait(userId) {
@@ -1218,15 +1235,10 @@ export default class FishingManager {
       `).get(this.groupId, userId, baitId)?.count || 0;
       if (remaining <= 0) {
         const inventory = new InventoryManager(this.groupId, userId).getInventory();
-        const availableBaits = this.getAllBaits()
-          .filter((bait) => inventory[bait.id] > 0);
-        const nextBait = availableBaits
-          .filter((bait) => !bait.boss_bait)
-          .sort((a, b) => (a.price || 0) - (b.price || 0))[0]?.id || null;
         db.prepare(`
             UPDATE fishing_stats SET bait = ?
             WHERE group_id = ? AND user_id = ?
-        `).run(nextBait || availableBaits[0]?.id || null, this.groupId, userId);
+        `).run(this._pickFallbackBait(inventory), this.groupId, userId);
       }
       return true;
     });
@@ -1339,6 +1351,20 @@ export default class FishingManager {
         LIMIT ?
     `).all(this.groupId, limit);
     return rows;
+  }
+
+  // 普通是否通关看图鉴成功次数，改版前打赢过的也算；困难、极难看 fishing_boss_progress。
+  getBossChallengeProgress(userId, bossId) {
+    userId = String(userId);
+    const successCount = db.prepare(`
+        SELECT success_count FROM fishing_counts
+        WHERE group_id = ? AND user_id = ? AND fish_id = ?
+    `).get(this.groupId, userId, bossId)?.success_count || 0;
+    const bestTier = db.prepare(`
+        SELECT best_tier FROM fishing_boss_progress
+        WHERE group_id = ? AND user_id = ? AND boss_id = ?
+    `).get(this.groupId, userId, bossId)?.best_tier || 0;
+    return { normalCleared: successCount > 0 || bestTier > 0, bestTier };
   }
 
   getUserCatchHistory(userId) {

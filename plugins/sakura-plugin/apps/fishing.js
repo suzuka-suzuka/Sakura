@@ -40,6 +40,8 @@ import {
   BOSS_ATTACK_INTERVAL_MS,
   BOSS_PLAYER_ATTACK_COOLDOWN_MS,
   BOSS_BAIT_ID,
+  BOSS_CHALLENGE_TIERS,
+  FORCE_PULL_DIFFICULTY_RANGE,
   FISH_FIGHT_STATE,
   FISHING_BENEFIT_DURATION_SECONDS,
   FISHING_COOLDOWN_SECONDS,
@@ -60,7 +62,14 @@ import {
   TORPEDO_PRICE_BOOST_MULTIPLIER,
   TORPEDO_ROD_DAMAGE,
   WEATHER_CONFIG,
+  applyBossChallengeTier,
   calculateBossCatchReward,
+  describeBossChallengeTierRewards,
+  describeBossChallengeTierRules,
+  getBossChallengeTier,
+  getBossChallengeTierByLevel,
+  getBossChallengeTierOfFish,
+  rollShiny,
   calculateRodPercentDamage,
   calculateEffectiveFishWeight,
   calculateForcePullSuccessRate,
@@ -671,9 +680,13 @@ export default class Fishing extends plugin {
       state.bossLastPlayerAttackAt = 0;
       state.bossAttackRounds = 0;
       state.bossCoinStolen = 0;
+      const tier = getBossChallengeTierOfFish(state.fish);
+      const tierRules = describeBossChallengeTierRules(tier);
 
       await e.reply([
+        state.fish.isShiny ? `🌈 水面泛起一层奇异的虹光…！\n` : "",
         `🔱 首领战开始！【${state.fish.name}】现身！\n`,
+        `🎚️ 难度【${tier.name}】${tierRules ? `：${tierRules}` : ""}\n`,
         `🌀 特殊机制【${state.fish.boss_mechanic.name}】：${state.fish.boss_mechanic.description}\n\n`,
         `${formatBossCombatStatus(state, fishingManager, e.user_id)}\n\n`,
         `📝 指令：\n  「拉」拉近距离并增加张力\n  「溜」降低张力但会拉远距离\n  「攻」发起攻击（${BOSS_PLAYER_ATTACK_COOLDOWN_MS / 1000}秒冷却）\n`,
@@ -903,7 +916,6 @@ export default class Fishing extends plugin {
       }
       state.baitConsumed = true;
       const baitQuality = baitConfig.quality || 1;
-      const isBossBait = baitConfig.boss_bait === true || baitConfig.id === BOSS_BAIT_ID;
       const pondWeather = getWeatherByTime();
       const locationId = fishingManager.getFishingLocation(userId);
       const locationConfig = getFishingLocationConfig(locationId);
@@ -911,22 +923,18 @@ export default class Fishing extends plugin {
       const nightmareStatus = fishingManager.getNightmareStatus(userId);
 
       // 骷髅诅咒：未停止时每抛一竿累加一层，每层给噩梦权重 +1，且在花嫁倍率之前结算（先加后乘）。
-      // 首领鱼饵不参与累加；钓到非骷髅噩梦后停止累加，原有层数仍生效。
-      const curseAccrued = !isBossBait && nightmareStatus.curse.actualLayers > 0
+      // 钓到非骷髅噩梦后停止累加，原有层数仍生效；「#挑战首领」不是抛竿，不累加。
+      const curseAccrued = nightmareStatus.curse.actualLayers > 0
         ? fishingManager.accrueNightmareCurseLayer(userId)
         : 0;
-      const curseLayers = curseAccrued || (!isBossBait ? nightmareStatus.curse.actualLayers : 0);
+      const curseLayers = curseAccrued || nightmareStatus.curse.actualLayers;
       const curseActive = curseLayers > 0;
       // 记录本竿是否累加过诅咒，便于启动失败时回滚这一层。
       state.curseAccrued = curseAccrued > 0;
 
       // 星愿一次性生效：抛竿即消耗所选品质；启动失败会在 catch 中原样退还。
-      // 首领鱼饵不吃星愿，这一竿不去动它，留给下一次普通咬钩。
-      let wishRarity = null;
-      if (!isBossBait) {
-        const storedWish = fishingManager.consumeStarWish(userId);
-        wishRarity = RARITY_CONFIG[storedWish] ? storedWish : null;
-      }
+      const storedWish = fishingManager.consumeStarWish(userId);
+      const wishRarity = RARITY_CONFIG[storedWish] ? storedWish : null;
       state.wishConsumed = Boolean(wishRarity);
       state.wishRarity = wishRarity;
       // 在异步选鱼前一并记录许愿签，途中新许的愿留给下一竿。
@@ -936,27 +944,25 @@ export default class Fishing extends plugin {
       // 雾灯只改本人选鱼用的天气，不影响全局天气播报
       const effectiveWeather = buffFlags.hasFogLamp ? "雾" : pondWeather.name;
       const environment = getFishingEnvironmentModifiers(locationId, effectiveWeather);
-      const selectedFish = isBossBait
-        ? selectBossFromData(fishData, { location: locationId })
-        : await selectRandomFish(
-          baitQuality,
-          fishingManager,
-          userId,
-          effectiveWeather,
-          locationId,
-          {
-            forceRarity: wishRarity,
-            nightmareBonus: buffFlags.hasMonsterBait ? 50 : 0,
-            curseLayers,
-            nightmareWeightMultiplier: nightmareStatus.brideNightmareMultiplier,
-            // 雾灯最后结算：花嫁、诅咒与怪物诱饵抬完噩梦之后，再宝藏×2、噩梦×0.5、垃圾清零。
-            // 噩梦是减半不是免疫——钓上来的噩梦照常触发减益，圣水仍是唯一的解。
-            finalWeightMultipliers: buffFlags.hasFogLamp ? FOG_LAMP_WEIGHT_MULTIPLIERS : null,
-            zeroWeightRarities: buffFlags.hasFogLamp ? FOG_LAMP_ZERO_RARITIES : [],
-            fortuneBagManager: state.fortuneBagManager,
-            sessionId: state.id,
-          },
-        );
+      const selectedFish = await selectRandomFish(
+        baitQuality,
+        fishingManager,
+        userId,
+        effectiveWeather,
+        locationId,
+        {
+          forceRarity: wishRarity,
+          nightmareBonus: buffFlags.hasMonsterBait ? 50 : 0,
+          curseLayers,
+          nightmareWeightMultiplier: nightmareStatus.brideNightmareMultiplier,
+          // 雾灯最后结算：花嫁、诅咒与怪物诱饵抬完噩梦之后，再宝藏×2、噩梦×0.5、垃圾清零。
+          // 噩梦是减半不是免疫——钓上来的噩梦照常触发减益，圣水仍是唯一的解。
+          finalWeightMultipliers: buffFlags.hasFogLamp ? FOG_LAMP_WEIGHT_MULTIPLIERS : null,
+          zeroWeightRarities: buffFlags.hasFogLamp ? FOG_LAMP_ZERO_RARITIES : [],
+          fortuneBagManager: state.fortuneBagManager,
+          sessionId: state.id,
+        },
+      );
       state.fish = selectedFish;
       // 福袋与鱼雷无重量、无困难度，收竿命中后直接结算。
       // 真实鱼重用于展示、出售和记录；天气只把它换算为本竿承受的有效拉力。
@@ -1023,7 +1029,6 @@ export default class Fishing extends plugin {
           ? `\n🔔 ${nightmareStatus.deepPressureLayers} 层深压回响生效中`
           : "",
         wishRarity ? `\n🌠 星愿闪耀！这一竿将迎来【${wishRarity}】品质！` : "",
-        isBossBait ? `\n🔱 首领鱼饵的气息正在水中扩散，当地首领正向鱼钩逼近……` : "",
       ].join("");
 
       Object.assign(state, {
@@ -1042,7 +1047,6 @@ export default class Fishing extends plugin {
         deepPressureMultiplier: nightmareStatus.deepPressureMultiplier,
         locationId,
         environment,
-        isBossBait,
       });
 
       await e.reply(
@@ -1078,19 +1082,7 @@ export default class Fishing extends plugin {
           fishWeight > lineCapacity &&
           !currentState.hasLucky;
         const shinyHint = fish.isShiny ? `🌈 水面泛起一层奇异的虹光…！\n` : "";
-        if (isBossFish(fish) && currentState.isOverweight) {
-          await e.reply([
-            shinyHint,
-            `🔱 水面轰然炸开，【${fish.name}】吞下了首领鱼饵！\n`,
-            `⚖️ 这股力量太大了！鱼线可能撑不住……回复「收竿」迎战，回复「放弃」保平安！`,
-          ], false, true);
-        } else if (isBossFish(fish)) {
-          await e.reply([
-            shinyHint,
-            `🔱 水面轰然炸开，【${fish.name}】吞下了首领鱼饵！\n`,
-            `⚔️ 快回复「收竿」进入首领战！`,
-          ], false, true);
-        } else if (currentState.isOverweight) {
+        if (currentState.isOverweight) {
           await e.reply([
             shinyHint,
             `🌊 浮漂猛地沉下去了！\n`,
@@ -1112,11 +1104,9 @@ export default class Fishing extends plugin {
         currentState.confirmTimer = setTimeout(() => {
           void this.handleFishingTimeout(e, stateKey, state.id, {
             expectedPhase: FISHING_PHASE.weightCheck,
-            message: isBossFish(fish)
-              ? `⏰ 犹豫太久了……【${fish.name}】撕碎鱼饵，沉回了水底！`
-              : currentState.isOverweight
-                ? "⏰ 犹豫太久了... 鱼挣脱跑掉了！"
-                : "⏰ 错过时机了... 鱼跑掉了！",
+            message: currentState.isOverweight
+              ? "⏰ 犹豫太久了... 鱼挣脱跑掉了！"
+              : "⏰ 错过时机了... 鱼跑掉了！",
           });
         }, 60 * 1000);
       }, waitTime);
@@ -1175,6 +1165,212 @@ export default class Fishing extends plugin {
     return true;
   });
 
+  // 首领战入口：直接消耗一个首领鱼饵，跳过等待咬钩；体力、冷却和钓鱼锁与抛竿共用。
+  // 诅咒、星愿、锦鲤签、致盲都不作用于首领；深压照常削控制力。
+  challengeBoss = Command(/^#?挑战首领\s*(\S*)$/, async (e) => {
+    if (!this.checkWhitelist(e)) return false;
+    const groupId = e.group_id;
+    const userId = e.user_id;
+    const fishingManager = new FishingManager(groupId);
+    const tierText = e.msg.match(/^#?挑战首领\s*(\S*)$/)[1];
+    const tier = getBossChallengeTier(tierText);
+    if (!tier) {
+      const options = BOSS_CHALLENGE_TIERS.map((item) => {
+        const rules = describeBossChallengeTierRules(item);
+        return `【${item.name}】${rules ? `${rules}；` : ""}奖励${describeBossChallengeTierRewards(item)}`;
+      });
+      await e.reply(`没有【${tierText}】这个难度，可选：\n${options.join("\n")}`, 10);
+      return true;
+    }
+
+    if (fishData.length === 0) {
+      await e.reply("钓鱼数据暂不可用，请联系管理员检查配置。", 10);
+      return true;
+    }
+    if (!fishingManager.hasAnyRod(userId)) {
+      await e.reply("🎣 手里空空如也！\n快去「商店」挑根鱼竿吧~", 10);
+      return true;
+    }
+    if (!fishingManager.hasAnyLine(userId)) {
+      await e.reply("🧵 还没有鱼线！\n快去「商店」买根鱼线吧~", 10);
+      return true;
+    }
+
+    const locationId = fishingManager.getFishingLocation(userId);
+    const locationConfig = getFishingLocationConfig(locationId);
+    const bossConfig = fishData.find((fish) => isBossFish(fish) && fish.locations?.includes(locationId));
+    if (!bossConfig) {
+      await e.reply("当前钓点没有可挑战的首领。", 10);
+      return true;
+    }
+
+    if (tier.level > 0) {
+      const progress = fishingManager.getBossChallengeProgress(userId, bossConfig.id);
+      const unlocked = tier.level === 1 ? progress.normalCleared : progress.bestTier >= tier.level - 1;
+      if (!unlocked) {
+        const previous = getBossChallengeTierByLevel(tier.level - 1);
+        await e.reply(`🔒 先在【${previous.name}】难度击败【${bossConfig.name}】，才能挑战【${tier.name}】。`, 10);
+        return true;
+      }
+    }
+
+    if (fishingManager.getBaitCount(userId, BOSS_BAIT_ID) <= 0) {
+      await e.reply("🔱 背包里没有【首领鱼饵】。\n开宝箱和钓点图鉴全收录奖励里会有。", 10);
+      return true;
+    }
+
+    const buffFlags = await this.readFishingBuffs(groupId, userId);
+    const cooldownSeconds = buffFlags.hasTimeSand
+      ? FISHING_TIME_SAND_COOLDOWN_SECONDS
+      : FISHING_COOLDOWN_SECONDS;
+    const ttl = await redis.ttl(`sakura:fishing:cooldown:${groupId}:${userId}`);
+    if (ttl > 0) {
+      const remaining = Math.min(ttl, cooldownSeconds);
+      const remainingTime = remaining < 60 ? `${Math.max(1, remaining)} 秒` : `${Math.ceil(remaining / 60)} 分钟`;
+      await e.reply(`🎣 歇会儿吧，鱼塘刚被你惊扰过~\n请等待 ${remainingTime}后再来！`, 10);
+      return true;
+    }
+
+    const staminaStatus = fishingManager.getFishingStaminaStatus(userId);
+    if (!staminaStatus.canFish) {
+      await e.reply(formatFishingStaminaUnavailable(staminaStatus), 10);
+      return true;
+    }
+
+    const rodConfig = fishingManager.getRodConfig(fishingManager.getEquippedRod(userId));
+    const lineConfig = fishingManager.getLineConfig(fishingManager.getEquippedLine(userId));
+    const baitConfig = fishingManager.getBaitConfig(BOSS_BAIT_ID);
+    if (!rodConfig || !lineConfig || !baitConfig) {
+      await e.reply("装备异常，请重新装备鱼竿和鱼线~", 10);
+      return true;
+    }
+
+    // 差距达到强拉区间时「拉」完全拉不动，必输；开战前拦下，不白扣鱼饵。
+    const nightmareStatus = fishingManager.getNightmareStatus(userId);
+    const control = getEffectiveRodControl(fishingManager, userId, {
+      rodConfig,
+      deepPressureMultiplier: nightmareStatus.deepPressureMultiplier,
+    }, fishingManager.getRodMastery(userId, rodConfig.id));
+    const tierDifficulty = bossConfig.difficulty + tier.difficultyBonus;
+    if (tierDifficulty - control >= FORCE_PULL_DIFFICULTY_RANGE) {
+      await e.reply(
+        `💪 当前控制力 ${Math.floor(control)}，【${tier.name}】${bossConfig.name}的困难度是 ${tierDifficulty}，` +
+        `差 ${FORCE_PULL_DIFFICULTY_RANGE} 点以上根本拉不动。\n修好鱼竿、练高熟练度或换根更好的竿再来。`,
+        10,
+      );
+      return true;
+    }
+
+    const stateKey = this.buildFishingStateKey(groupId, userId);
+    const lockKey = this.buildFishingLockKey(groupId, userId);
+    const sessionId = randomUUID();
+    if (!await acquireRedisLock(redis, lockKey, sessionId, 12 * 60)) {
+      await e.reply("一心不可二用！你已经在钓鱼啦，专心盯着浮漂~", 10);
+      return true;
+    }
+    const state = fishingSessions.create(stateKey, {
+      id: sessionId,
+      lockKey,
+      phase: FISHING_PHASE.starting,
+      startTime: Date.now(),
+    });
+    if (!state) {
+      await releaseRedisLock(redis, lockKey, sessionId);
+      await e.reply("一心不可二用！你已经在钓鱼啦，专心盯着浮漂~", 10);
+      return true;
+    }
+    state.cleanup = () => this.cleanupFishingSession(stateKey, state.id);
+    state.fortuneBagManager = new FortuneBagManager(e);
+
+    let staminaResult;
+    try {
+      staminaResult = fishingManager.consumeFishingStamina(userId);
+      if (!staminaResult.success) {
+        state.cleanup();
+        await e.reply(formatFishingStaminaUnavailable(staminaResult), 10);
+        return true;
+      }
+      state.staminaReserved = true;
+      state.staminaCost = staminaResult.cost;
+
+      if (!new InventoryManager(groupId, userId).removeItem(BOSS_BAIT_ID, 1)) {
+        throw new Error("首领鱼饵已被消耗");
+      }
+      state.baitConsumed = true;
+
+      const fish = applyBossChallengeTier(selectBossFromData(fishData, { location: locationId }), tier);
+      fish.isShiny = rollShiny(fish);
+      if (fish.isShiny) fish.difficulty = Math.round(fish.difficulty * SHINY_DIFFICULTY_MULTIPLIER);
+      const lineCapacity = lineConfig.capacity + fishingManager.getLineBonusFromMastery(userId, rodConfig.id);
+      const pondWeather = getWeatherByTime();
+
+      Object.assign(state, {
+        fish,
+        rodConfig,
+        lineConfig,
+        baitConfig,
+        isBossBait: true,
+        phase: FISHING_PHASE.weightCheck,
+        // 好运护符照旧免去首领的超重判定，河神照旧保线，时之沙照旧缩短冷却；其余收益 buff 首领不吃。
+        hasLucky: buffFlags.hasLucky,
+        hasFogLamp: buffFlags.hasFogLamp,
+        hasMonsterBait: buffFlags.hasMonsterBait,
+        hasRiverBless: buffFlags.hasRiverBless,
+        hasDoubleCoin: buffFlags.hasDoubleCoin,
+        hasTimeSand: buffFlags.hasTimeSand,
+        wealthBonus: buffFlags.wealthBonus,
+        deepPressureMultiplier: nightmareStatus.deepPressureMultiplier,
+        locationId,
+        environment: getFishingEnvironmentModifiers(locationId, buffFlags.hasFogLamp ? "雾" : pondWeather.name),
+        isOverweight: fish.effectiveWeight > lineCapacity && !buffFlags.hasLucky,
+      });
+      state.staminaReserved = false;
+    } catch (err) {
+      if (state.baitConsumed) {
+        try {
+          await new InventoryManager(groupId, userId).forceAddItem(BOSS_BAIT_ID, 1);
+        } catch (refundErr) {
+          logger.error(`[钓鱼] 首领挑战启动失败后退还首领鱼饵异常: ${refundErr.stack || refundErr}`);
+        }
+      }
+      if (state.staminaReserved) {
+        try {
+          fishingManager.restoreFishingStamina(userId, state.staminaCost || 1);
+        } catch (refundErr) {
+          logger.error(`[钓鱼] 首领挑战启动失败后退还体力异常: ${refundErr.stack || refundErr}`);
+        }
+      }
+      state.cleanup();
+      logger.error(`[钓鱼] 创建首领挑战失败: ${err.stack || err}`);
+      await e.reply(`挑战失败：${err.message}`, 10);
+      return true;
+    }
+
+    const opening = `🔱 在${locationConfig.emoji}【${locationConfig.name}】抛下首领鱼饵…… ⚡体力：${formatFishingStamina(staminaResult)}\n`;
+    if (!state.isOverweight) {
+      await e.reply(opening.trimEnd());
+      await this.startFightingPhase(e, state, { boss: true });
+      return true;
+    }
+
+    // 超重时保留原来的选择：收竿按承重判定后开战，放弃则保住鱼线。
+    const lineCapacity = lineConfig.capacity + fishingManager.getLineBonusFromMastery(userId, rodConfig.id);
+    await e.reply([
+      opening,
+      state.fish.isShiny ? `🌈 水面泛起一层奇异的虹光…！\n` : "",
+      `🔱 【${state.fish.name}】现身了！它重 ${state.fish.actualWeight}，超过鱼线承重 ${lineCapacity}。\n`,
+      `⚖️ 回复「收竿」迎战，回复「放弃」保平安！`,
+    ]);
+    this.setContext("handleFishing", true, 60);
+    state.confirmTimer = setTimeout(() => {
+      void this.handleFishingTimeout(e, stateKey, state.id, {
+        expectedPhase: FISHING_PHASE.weightCheck,
+        message: `⏰ 犹豫太久了……【${state.fish.name}】撕碎鱼饵，沉回了水底！`,
+      });
+    }, 60 * 1000);
+    return true;
+  });
+
 
   async handleFishing(e = this.e) {
     const groupId = e.group_id;
@@ -1228,7 +1424,8 @@ export default class Fishing extends plugin {
           ? `\n🌈 你亲手放走了一抹罕见的虹光…忍痛割爱。`
           : "";
         await this.finishFailedAttempt(e, state);
-        if (!fish.isFortuneBag) await e.reply(`🎣 放生了这条鱼，期待下次相遇~${shinyReleaseMsg}`);
+        if (isBossFish(fish)) await e.reply(`🔱 你收回了鱼线，【${fish.name}】沉回了水底。${shinyReleaseMsg}`);
+        else if (!fish.isFortuneBag) await e.reply(`🎣 放生了这条鱼，期待下次相遇~${shinyReleaseMsg}`);
         return;
       }
 
@@ -1237,8 +1434,10 @@ export default class Fishing extends plugin {
         state.confirmTimer = null;
       }
 
-      // 当前层数在有效收竿时读取；结果留在会话里，重试也不会重新判定。
-      const reelAccuracy = resolveBlindReel(state, fishingManager.getNightmareStatus(userId).blindnessLayers);
+      // 当前层数在有效收竿时读取；结果留在会话里，重试也不会重新判定。致盲不作用于首领。
+      const reelAccuracy = isBossFish(fish)
+        ? { hit: true }
+        : resolveBlindReel(state, fishingManager.getNightmareStatus(userId).blindnessLayers);
       if (!reelAccuracy.hit) {
         await this.finishFailedAttempt(e, state, { recordCatch: false });
         await e.reply("🌫️ 眼前一片模糊，你慌忙收紧鱼线，却只拉回一枚空钩。");
@@ -2207,17 +2406,20 @@ export default class Fishing extends plugin {
       // 异色属于鱼本身的价格，先乘异色再加财神，财神金额不吃异色倍率。
       const finalPrice = applyEncounterReward(Math.round((price * shinyMultiplier + wealthBonus) * buffMultiplier * merchantMultiplier), encounterMultiplier);
 
+      const bossTier = bossVictory ? getBossChallengeTierOfFish(fish) : null;
+      const bossTierTag = bossTier?.level > 0 ? `（${bossTier.name}）` : "";
       const settleResult = settlement.settleCoinCatch({
         sessionId: state.id,
         fishId: fish.id,
         earnings: finalPrice,
         rodId: rodConfig.id,
-        note: `钓鱼出售 ${isShiny ? "异色·" : ""}${fish.name}`,
+        note: `钓鱼出售 ${isShiny ? "异色·" : ""}${fish.name}${bossTierTag}`,
         expGain,
         weight: fish.actualWeight,
         shiny: isShiny,
         rewardItemId: bossReward?.rewardItemId || null,
         rewardItemCount: bossReward?.rewardItemCount || 0,
+        bossTierLevel: bossTier?.level ?? null,
       });
       const dexProgress = getDexProgress(fishingManager, userId, settleResult);
       const newMastery = fishingManager.getRodMastery(userId, rodConfig.id);
@@ -2255,8 +2457,15 @@ export default class Fishing extends plugin {
         ? new ShopManager().findItemById(settleResult.rewardItemId)
         : null;
       const bossCoinStolen = bossVictory ? Math.max(0, Number(state.bossCoinStolen) || 0) : 0;
+      // 普通首通看图鉴是否新收录，更高档位看结算是否刷新了最高档。
+      const firstTierClear = bossVictory &&
+        (bossTier.level > 0 ? settleResult.bossTierRaised : settleResult.newlyRecorded);
+      const nextTier = firstTierClear ? getBossChallengeTierByLevel(bossTier.level + 1) : null;
+      const tierClearMsg = firstTierClear
+        ? `🏅 首次通关【${bossTier.name}】${nextTier ? `，已解锁【${nextTier.name}】：发送「#挑战首领 ${nextTier.name}」` : "，当前钓点首领已全部通关"}\n`
+        : "";
       const bossRewardMsg = bossVictory
-        ? `${bossCoinStolen > 0 ? `💸 本场被摸走 ${bossCoinStolen} 樱花币\n` : ""}🗝️ 当地宝箱：【${rewardChest?.name || settleResult.rewardItemId}】×${settleResult.rewardItemCount} 已放入背包\n`
+        ? `${bossCoinStolen > 0 ? `💸 本场被摸走 ${bossCoinStolen} 樱花币\n` : ""}🗝️ 当地宝箱：【${rewardChest?.name || settleResult.rewardItemId}】×${settleResult.rewardItemCount} 已放入背包\n${tierClearMsg}`
         : "";
 
       const debtPenaltyMsg = settleResult.markDeducted > 0
@@ -2269,7 +2478,7 @@ export default class Fishing extends plugin {
 
       const resultMsg = [
         bossVictory
-          ? `🏆 单人讨伐成功！击败了${state.locationId ? "当前钓点的" : ""}首领【${shinyNameTag}${fish.name}】！\n`
+          ? `🏆 单人讨伐成功！击败了${state.locationId ? "当前钓点的" : ""}首领【${shinyNameTag}${fish.name}】${bossTierTag}！\n`
           : `🎉 钓到了【${shinyNameTag}${fish.name}】！\n`,
         fishImageSegment,
         `📝 ${fish.description}\n`,
@@ -2513,6 +2722,14 @@ export default class Fishing extends plugin {
       return true;
     }
 
+    if (bait.boss_bait) {
+      await e.reply(
+        `🔱 【${bait.name}】不用装备。\n发送「#挑战首领」直接挑战当前钓点首领，可在后面加难度：${BOSS_CHALLENGE_TIERS.map((tier) => tier.name).join(" / ")}`,
+        10,
+      );
+      return true;
+    }
+
     const count = fishingManager.getBaitCount(e.user_id, bait.id);
     if (count <= 0) {
       await e.reply(`背包里没有【${bait.name}】了，请先补充库存~`, 10);
@@ -2520,10 +2737,7 @@ export default class Fishing extends plugin {
     }
 
     fishingManager.equipBait(e.user_id, bait.id);
-    await e.reply(
-      `🪱 饵料挂好啦！当前使用【${bait.name}】，库存 ${count} 个。` +
-      (bait.boss_bait ? "\n🔱 下一竿必定呼出当前钓点首领。" : "")
-    );
+    await e.reply(`🪱 饵料挂好啦！当前使用【${bait.name}】，库存 ${count} 个。`);
     return true;
   });
 

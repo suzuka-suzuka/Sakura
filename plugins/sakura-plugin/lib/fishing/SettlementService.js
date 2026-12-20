@@ -284,6 +284,7 @@ export default class FishingSettlementService {
     shiny = false,
     rewardItemId = null,
     rewardItemCount = 0,
+    bossTierLevel = null,
   }) {
     const safeEarnings = normalizeNonNegativeInteger(earnings);
     const safeExpGain = normalizeNonNegativeInteger(expGain);
@@ -359,6 +360,7 @@ export default class FishingSettlementService {
         shiny: Boolean(shiny),
       });
       const levelUp = this._grantExp(safeExpGain);
+      const bossTierRaised = this._recordBossTierClear(fishId, bossTierLevel);
       return {
         success: true,
         ...debtResult,
@@ -367,8 +369,27 @@ export default class FishingSettlementService {
         newlyShiny,
         rewardItemId: safeRewardItemId,
         rewardItemCount: safeRewardItemCount,
+        bossTierRaised,
       };
     })();
+  }
+
+  // 只记普通以上的档位，取历史最高；返回这次是否刷新了最高档。
+  _recordBossTierClear(bossId, tierLevel) {
+    const level = normalizeNonNegativeInteger(tierLevel);
+    if (!bossId || !level) return false;
+    const previous = db.prepare(`
+        SELECT best_tier FROM fishing_boss_progress
+        WHERE group_id = ? AND user_id = ? AND boss_id = ?
+    `).get(this.groupId, this.userId, bossId)?.best_tier || 0;
+    if (previous >= level) return false;
+    db.prepare(`
+        INSERT INTO fishing_boss_progress (group_id, user_id, boss_id, best_tier, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(group_id, user_id, boss_id)
+        DO UPDATE SET best_tier = excluded.best_tier, updated_at = excluded.updated_at
+    `).run(this.groupId, this.userId, bossId, level, Date.now());
+    return true;
   }
 
   settleInventoryCatch({ sessionId, fishId, rodId, expGain = 0, weight = 0 }) {
