@@ -41,7 +41,7 @@ categories:
         type: consumable
         convertible: true
         instant_effect: koi_wish
-        description: 樱花池塘专属道具。许愿保留到下一竿并消耗，有 50% 概率让常规渔获变成异色；可与星愿瓶同时使用。
+        description: 樱花池塘专属道具。许愿保留到下一竿并消耗，有 50% 概率让常规渔获变成异色。
 
       - id: item_charm_river
         name: 河神垂青
@@ -88,7 +88,7 @@ categories:
         type: consumable
         convertible: true
         instant_effect: star_wish
-        description: 星辉秘境专属道具。使用时指定品质，许愿保留到下一竿并消耗，有 50% 概率钓到该品质；可与锦鲤许愿签同时使用。
+        description: 星辉秘境专属道具。使用时指定品质，许愿保留到下一竿并消耗，有 50% 概率钓到该品质。
 
   treasures:
     name: "💎 钓点藏品"
