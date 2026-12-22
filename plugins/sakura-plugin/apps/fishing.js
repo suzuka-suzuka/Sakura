@@ -2487,15 +2487,15 @@ export default class Fishing extends plugin {
         : "";
 
       // 谈价结果单独发一条，渔获卡片里只留最终价值；谈完才揭晓他是哪种性格。
-      const collectorOutcomeMsg = !collectorDeal ? ""
-        : collectorDeal.outcome === "walkaway"
-          ? `💢 ${formatCollectorReject(collectorDeal.ask, collectorDeal.hint)}收藏家拂袖而去，【${shinyNameTag}${fish.name}】只能压价卖给鱼贩：${finalPrice} 樱花币（原价 ${pricing.finalPrice}）`
-          : collectorDeal.outcome === "timeout"
-            ? `🎩 你没吭声，收藏家按开价 ${finalPrice} 樱花币买走了【${shinyNameTag}${fish.name}】（鱼贩价 ${pricing.finalPrice}）`
-            : `🎩 成交！【${shinyNameTag}${fish.name}】卖给了收藏家：${finalPrice} 樱花币（鱼贩价 ${pricing.finalPrice}）`;
-      const collectorMsg = collectorOutcomeMsg
-        ? `${collectorOutcomeMsg}\n${getCollectorPersonality(state.collector?.personality).reveal}`
+      const collectorName = collectorDeal
+        ? `收藏家（${getCollectorPersonality(state.collector?.personality).name}）`
         : "";
+      const collectorMsg = !collectorDeal ? ""
+        : collectorDeal.outcome === "walkaway"
+          ? `💢 ${formatCollectorReject(collectorDeal.ask, collectorDeal.hint)}${collectorName}拂袖而去，【${shinyNameTag}${fish.name}】只能压价卖给鱼贩：${finalPrice} 樱花币（原价 ${pricing.finalPrice}）`
+          : collectorDeal.outcome === "timeout"
+            ? `🎩 你没吭声，${collectorName}按开价 ${finalPrice} 樱花币买走了【${shinyNameTag}${fish.name}】（原价 ${pricing.finalPrice}）`
+            : `🎩 成交！【${shinyNameTag}${fish.name}】卖给了${collectorName}：${finalPrice} 樱花币（原价 ${pricing.finalPrice}）`;
 
       const debtPenaltyMsg = settleResult.markDeducted > 0
         ? `🩸 亡者抽成先拿走 ${settleResult.markDeducted}：${settleResult.grossEarnings} → ${settleResult.earningsAfterMark}\n`

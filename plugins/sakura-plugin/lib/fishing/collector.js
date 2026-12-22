@@ -34,7 +34,6 @@ export const COLLECTOR_PERSONALITIES = deepFreeze([
   {
     id: "expert",
     name: "行家",
-    reveal: "🔍 原来是位说话实在的行家。",
     weight: 0.45,
     reservationRange: [0.95, 1.35],
     openingRange: [0.7, 0.9],
@@ -49,7 +48,6 @@ export const COLLECTOR_PERSONALITIES = deepFreeze([
   {
     id: "tycoon",
     name: "暴发户",
-    reveal: "🔍 原来是个没耐心的暴发户。",
     weight: 0.25,
     reservationRange: [1.15, 1.9],
     openingRange: [0.55, 0.8],
@@ -64,7 +62,6 @@ export const COLLECTOR_PERSONALITIES = deepFreeze([
   {
     id: "fox",
     name: "老狐狸",
-    reveal: "🔍 原来是只满嘴跑火车的老狐狸。",
     weight: 0.3,
     reservationRange: [1.0, 1.6],
     openingRange: [0.45, 0.7],
