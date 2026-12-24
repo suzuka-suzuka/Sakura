@@ -202,7 +202,7 @@ export const ProvidersSchema = z.object({
     addUniqueFieldIssues(config.providers, 'name', ctx, ['providers']);
 }).describe('供应商|填写 API 地址和 Key');
 
-const MODEL_TYPE_LABELS = 'chat=对话,image=图片生成,video=视频生成';
+const MODEL_TYPE_LABELS = 'chat=对话,image=图片生成,video=视频生成,tts=语音生成';
 
 const ModelSchema = z.object({
     provider: nonEmptyString('供应商').describe('供应商|#providerSelect'),
@@ -215,7 +215,7 @@ const ModelSchema = z.object({
     name: z.string().trim().default('').describe('别名|#advanced|#placeholder:留空就用模型名|同一个模型要配两套参数，或者不同供应商有同名模型时才需要填'),
     stream: z.boolean().default(false).describe('流式响应|#advanced|#showIf:type=chat|边生成边接收，全部收完后再回复；某些中转站只有流式才稳定'),
     openaiEnableThinking: z.boolean().default(false).describe('enable_thinking 开关|#advanced|#showIf:type=chat|#protocol:openai|向兼容端点额外传入非标准的 enable_thinking 参数'),
-    timeoutSeconds: z.number().int().min(0).max(3600).default(0).describe('超时（秒）|#advanced|0 表示按用途使用默认值：对话和图片 300 秒，视频 900 秒'),
+    timeoutSeconds: z.number().int().min(0).max(3600).default(0).describe('超时（秒）|#advanced|填 0 使用默认值，对话和图片 300 秒，视频 900 秒，语音 180 秒'),
 });
 
 export const ModelsSchema = z.object({
@@ -261,20 +261,40 @@ export const EmojiThiefSchema = z.object({
     searchMinScore: z.number().min(0).max(1).default(0.65).describe('最低相似度|#step:0.01|低于此相似度的表情不会被发送'),
 }).describe('表情包学习');
 
-
-const VoxCPMVoiceRoleSchema = z.object({
-    name: z.string().default('少女').describe('角色名|触发方式：角色名说 内容，可加 # 前缀'),
-    prompt: z.string().default('一个可爱的少女').describe('声音描述|#textarea|作为 VoxCPM 的 Control Instruction，可留空仅使用参考语音'),
-    referenceAudioPath: z.string().default('').describe('参考语音路径|添加角色时可自动保存到 data/voxcpm-voice/roles'),
+const defaultVoiceRole = { name: '少女', prompt: '一个可爱的少女', referenceAudioPath: '' };
+const VoiceRoleSchema = z.object({
+    name: nonEmptyString('角色名').describe('角色名|发送“角色名说 内容”即可使用，可加 # 前缀'),
+    engine: z.enum(['voxcpm', 'openai']).default('voxcpm').describe('语音引擎|#optionLabels:voxcpm=VoxCPM,openai=OpenAI TTS'),
+    // 面板会重置隐藏字段的默认值。用可选字段保留切换引擎前的描述和参考音频。
+    prompt: z.string().optional().describe('声音描述|#textarea|#showIf:engine=voxcpm|可留空，仅使用参考语音'),
+    referenceAudioPath: z.string().optional().describe('参考语音路径|#showIf:engine=voxcpm|添加角色时可自动保存到 data/voxcpm-voice/roles'),
+    ttsModels: modelList('语音模型', 'tts:openai', '在“模型与供应商”中添加用途为“语音生成”的 OpenAI 兼容模型。可选多个，按顺序尝试。', '#showIf:engine=openai'),
+    voice: z.string().trim().default('').describe('音色 ID（voice）|#showIf:engine=openai|#placeholder:例如 alloy 或 voice|填写供应商提供的音色名称或 ID'),
+    speed: z.number().min(0.25).max(4).default(1).describe('语速|#showIf:engine=openai|#min:0.25|#max:4|#step:0.01|1 为正常语速'),
+}).superRefine((role, ctx) => {
+    if (role.engine === 'voxcpm') {
+        if (!role.prompt?.trim() && !role.referenceAudioPath?.trim()) {
+            ctx.addIssue({ code: 'custom', path: ['prompt'], message: '请填写声音描述或参考语音路径' });
+        }
+        return;
+    }
+    if (!role.ttsModels.length) ctx.addIssue({ code: 'custom', path: ['ttsModels'], message: '请选择语音模型' });
+    if (!role.voice) ctx.addIssue({ code: 'custom', path: ['voice'], message: '请填写音色 ID' });
 });
 
 export const VoxCPMVoiceSchema = z.object({
     defaultRole: z.string().default('少女').describe('默认角色名|#voiceRoleSelect|未指定角色时使用，例如“说 内容”；从角色列表中读取同名配置'),
     aiDefaultRole: z.string().default('少女').describe('AI默认角色名|#voiceRoleSelect|AI工具发送语音时固定使用；从角色列表中读取同名配置'),
-    roles: z.array(VoxCPMVoiceRoleSchema).default([
-        { name: '少女', prompt: '一个可爱的少女', referenceAudioPath: '' },
-    ]).describe('角色列表|#nameField:name|配置“角色名说 内容”的角色声音描述；未指定角色时可用“说 内容”'),
-}).describe('VoxCPM 语音生成');
+    roles: z.array(z.preprocess(
+        (role) => role && typeof role === 'object' && !Array.isArray(role) && role.engine === undefined
+            ? { ...defaultVoiceRole, ...role }
+            : role,
+        VoiceRoleSchema,
+    )).default([VoiceRoleSchema.parse(defaultVoiceRole)])
+        .describe('语音角色|#nameField:name|#summary:engine,voice|每个角色可单独选择 VoxCPM 或 OpenAI TTS。发送“角色名说 内容”使用指定角色。'),
+}).superRefine((config, ctx) => {
+    addUniqueFieldIssues(config.roles, 'name', ctx, ['roles']);
+}).describe('语音生成');
 
 export const BilicookieSchema = z.object({
     cookie: z.string().default('').describe('B站Cookie|#textarea|用于解析B站链接的Cookie'),

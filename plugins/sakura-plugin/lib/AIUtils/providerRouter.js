@@ -213,7 +213,7 @@ const ROUTE_KIND_BY_MODULE = {
   ImageRoutes: "image",
   VideoRoutes: "video",
 };
-const MODEL_KIND_LABELS = { chat: "对话", image: "图片", video: "视频" };
+const MODEL_KIND_LABELS = { chat: "对话", image: "图片", video: "视频", tts: "语音" };
 // 单次请求的尝试预算：保证列表里每个模型至少轮到一次，剩余名额按列表顺序分给前面模型的其他 Key。
 const MAX_ROUTE_ATTEMPTS = 8;
 

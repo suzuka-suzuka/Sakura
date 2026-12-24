@@ -1,36 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import Setting from "../lib/setting.js";
 import { originalPluginRoot } from "../lib/path.js";
-import {
-  downloadAudio,
-  generateVoxCPMVoice,
-  uploadReferenceAudio,
-} from "../lib/voice/VoxCPMClient.js";
+import { loadAudioSource, mimeFromFileName } from "../lib/voice/referenceAudio.js";
+import { cleanText, findVoiceRole, getVoiceRoles, MAX_TEXT_LENGTH, sendVoice } from "../lib/voice/voiceService.js";
 
 const COMMAND_REG = /^#?(?:(\S{1,40})?说)\s+(\S[\s\S]*)$/u;
 const ADD_ROLE_REG = /^#?添加语音(?:角色)?\s*(\S{1,40})(?:\s+([\s\S]+))?$/u;
 const DELETE_ROLE_REG = /^#?删除语音(?:角色)?\s*(.{1,40})$/u;
 const LIST_ROLE_REG = /^#?语音角色列表$/u;
-const VOXCPM_BASE_URL = "https://openbmb-voxcpm-demo.hf.space";
-const VOXCPM_CFG = 2;
-const VOXCPM_NORMALIZE = true;
-const VOXCPM_DENOISE = false;
-const VOXCPM_TIMEOUT_MS = 180000;
-const MAX_TEXT_LENGTH = 180;
 const MAX_REFERENCE_AUDIO_SECONDS = 30;
-const DEFAULT_ROLE = {
-  name: "默认",
-  prompt: "年轻女性，语气自然",
-  referenceAudioPath: "",
-};
 const ROLE_AUDIO_DIR = path.join(originalPluginRoot, "data", "voxcpm-voice", "roles");
-
-function cleanText(text = "") {
-  return String(text || "").replace(/\r\n/g, "\n").trim();
-}
 
 function sanitizeRoleName(name = "") {
   return cleanText(name).replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_");
@@ -56,34 +37,6 @@ function removeRoleAudioFile(filePath) {
   if (fs.existsSync(resolvedFile)) {
     fs.rmSync(resolvedFile, { force: true });
   }
-}
-
-function inferFileName(source, fallback = "reference.wav") {
-  try {
-    if (/^https?:\/\//i.test(source)) {
-      const url = new URL(source);
-      const name = path.basename(url.pathname);
-      return name || fallback;
-    }
-  } catch {
-  }
-
-  if (typeof source === "string") {
-    const name = path.basename(source);
-    return name || fallback;
-  }
-
-  return fallback;
-}
-
-function mimeFromFileName(fileName = "") {
-  const ext = path.extname(fileName).toLowerCase();
-  if (ext === ".amr") return "audio/amr";
-  if (ext === ".mp3") return "audio/mpeg";
-  if (ext === ".m4a") return "audio/mp4";
-  if (ext === ".ogg" || ext === ".opus") return "audio/ogg";
-  if (ext === ".flac") return "audio/flac";
-  return "audio/wav";
 }
 
 function isAudioFileName(fileName = "") {
@@ -158,30 +111,20 @@ function escapeConcatPath(filePath) {
   return path.resolve(filePath).replace(/\\/g, "/").replace(/'/g, "'\\''");
 }
 
-async function fetchBuffer(url, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const arrayBuffer = await response.arrayBuffer();
-    const fileName = inferFileName(url);
-    return {
-      buffer: Buffer.from(arrayBuffer),
-      fileName,
-      mimeType: response.headers.get("content-type") || mimeFromFileName(fileName),
-    };
-  } finally {
-    clearTimeout(timer);
+function describeVoiceRole(role) {
+  if (!role) return "角色不存在";
+  if (role.engine === "openai") {
+    return `引擎：OpenAI TTS\n音色：${role.voice}\n语速：${role.speed} 倍`;
   }
+  const prompt = cleanText(role.prompt) || "未设置";
+  const hasAudio = cleanText(role.referenceAudioPath) ? "已绑定" : "未绑定";
+  return `引擎：VoxCPM\n声音描述：${prompt}\n参考语音：${hasAudio}`;
 }
 
 export class VoxCPMVoice extends plugin {
   constructor() {
     super({
-      name: "VoxCPM语音生成",
+      name: "语音生成",
       event: "message",
       priority: 1135,
       configWatch: "VoxCPMVoice",
@@ -193,12 +136,7 @@ export class VoxCPMVoice extends plugin {
   }
 
   get roles() {
-    return Array.isArray(this.config.roles)
-      ? this.config.roles.filter((role) =>
-        cleanText(role?.name) &&
-        (cleanText(role?.prompt) || cleanText(role?.referenceAudioPath))
-      )
-      : [];
+    return getVoiceRoles(this.config);
   }
 
   get defaultRole() {
@@ -210,12 +148,7 @@ export class VoxCPMVoice extends plugin {
   }
 
   findRole(name) {
-    const roleName = cleanText(name);
-    if (!roleName) {
-      return null;
-    }
-
-    return this.roles.find((role) => cleanText(role.name) === roleName) || null;
+    return findVoiceRole(this.config, name);
   }
 
   saveRoles(roles) {
@@ -229,6 +162,7 @@ export class VoxCPMVoice extends plugin {
   upsertRole(nextRole) {
     const roleName = cleanText(nextRole.name);
     const previousRole = this.findRole(roleName);
+    if (previousRole?.engine === "openai") return false;
     const previousAudioPath = cleanText(previousRole?.referenceAudioPath);
     const nextAudioPath = cleanText(nextRole.referenceAudioPath);
     const roles = this.roles.filter((role) => cleanText(role.name) !== roleName);
@@ -251,49 +185,14 @@ export class VoxCPMVoice extends plugin {
   }
 
   parseRequest(e) {
-    const commandMatch = COMMAND_REG.exec(e.msg || "");
-    let voicePrompt = "";
-    let text = "";
-    let hasReferenceAudio = false;
-    let roleName = "";
-    let referenceAudioPath = "";
+    const match = COMMAND_REG.exec(e.msg || "");
+    if (!match) return null;
 
-    if (!commandMatch) {
-      return null;
-    }
+    const role = this.findRole(match[1] || this.config.defaultRole);
+    if (!role) return null;
 
-    const requestedRoleName = cleanText(commandMatch[1]);
-    text = cleanText(commandMatch[2]);
-
-    if (requestedRoleName) {
-      const role = this.findRole(requestedRoleName);
-      if (!role) {
-        return null;
-      }
-      roleName = cleanText(role.name);
-      referenceAudioPath = cleanText(role.referenceAudioPath);
-      hasReferenceAudio = Boolean(referenceAudioPath);
-      voicePrompt = cleanText(role.prompt) || (hasReferenceAudio ? "" : DEFAULT_ROLE.prompt);
-    } else {
-      const role = this.defaultRole;
-      if (!role) {
-        return null;
-      }
-      roleName = cleanText(role.name);
-      referenceAudioPath = cleanText(role.referenceAudioPath);
-      hasReferenceAudio = Boolean(referenceAudioPath);
-      voicePrompt = cleanText(role.prompt) || (hasReferenceAudio ? "" : DEFAULT_ROLE.prompt);
-    }
-
-    return {
-      text,
-      roleName,
-      voicePrompt,
-      hasReferenceAudio,
-      referenceAudioPath,
-      tooLong: text.length > MAX_TEXT_LENGTH,
-      maxTextLength: MAX_TEXT_LENGTH,
-    };
+    const text = cleanText(match[2]);
+    return { text, role, tooLong: text.length > MAX_TEXT_LENGTH };
   }
 
   preflightGenerateVoice(e) {
@@ -302,7 +201,7 @@ export class VoxCPMVoice extends plugin {
       return false;
     }
 
-    e._voxCPMRequest = request;
+    e._voiceRequest = request;
     return {
       accepted: true,
       command: "语音生成",
@@ -318,51 +217,24 @@ export class VoxCPMVoice extends plugin {
       refundOnFalse: true,
     },
   }, async (e) => {
-    const request = e._voxCPMRequest || this.parseRequest(e);
+    const request = e._voiceRequest || this.parseRequest(e);
     if (!request || !request.text) {
       return false;
     }
 
     if (request.tooLong) {
-      await e.reply(`文本太长了，当前上限 ${request.maxTextLength} 字。`, 10, false);
+      await e.reply(`文本太长了，当前上限 ${MAX_TEXT_LENGTH} 字。`, 10, false);
       return true;
     }
 
     try {
-      let referenceAudio = null;
-      if (request.hasReferenceAudio) {
-        try {
-          const record = request.referenceAudioPath
-            ? await this.loadAudioSource(request.referenceAudioPath, VOXCPM_TIMEOUT_MS)
-            : null;
-          if (record) {
-            referenceAudio = await uploadReferenceAudio(VOXCPM_BASE_URL, record, {
-              timeoutMs: VOXCPM_TIMEOUT_MS,
-            });
-          }
-        } catch (error) {
-          logger.warn(`[VoxCPMVoice] 参考语音不可用，改用声音描述生成: ${error.message}`);
-        }
-      }
-
-      const result = await generateVoxCPMVoice({
-        baseUrl: VOXCPM_BASE_URL,
-        text: request.text,
-        voicePrompt: request.voicePrompt,
-        referenceAudio,
-        referenceText: "",
-        ultimateClone: false,
-        cfg: VOXCPM_CFG,
-        normalize: VOXCPM_NORMALIZE,
-        denoise: VOXCPM_DENOISE,
-        timeoutMs: VOXCPM_TIMEOUT_MS,
-      });
-
-      const audioBuffer = await downloadAudio(result.audioUrl, VOXCPM_TIMEOUT_MS);
-      await e.reply(segment.record(`base64://${audioBuffer.toString("base64")}`));
+      await sendVoice(e, request.role, request.text);
     } catch (error) {
-      logger.error(`[VoxCPMVoice] 语音生成失败: ${error.message}`);
-      await e.reply(`语音生成失败: ${error.message}`, 10, true);
+      logger.error(`[语音生成] 语音生成失败：${error.message}`);
+      await e.reply(`语音生成失败：${error.message}`, 10, true).catch((replyError) => {
+        logger.warn(`[语音生成] 发送失败提示时出错：${replyError.message}`);
+      });
+      return { handled: true, refund: true };
     }
 
     return true;
@@ -374,6 +246,11 @@ export class VoxCPMVoice extends plugin {
     const prompt = cleanText(match?.[2]);
     if (!roleName) {
       return false;
+    }
+
+    if (this.findRole(roleName)?.engine === "openai") {
+      await e.reply(`「${roleName}」是 OpenAI TTS 角色，请在面板中编辑，或换个名字录入参考语音。`, 10, true);
+      return true;
     }
 
     this.setContext("handleAddVoiceRole", !!e.group_id, 60, true, {
@@ -447,7 +324,7 @@ export class VoxCPMVoice extends plugin {
       return;
     }
 
-    const record = await this.getReferenceRecord(e, VOXCPM_TIMEOUT_MS);
+    const record = await this.getReferenceRecord(e);
     if (!record) {
       this.setContext("handleAddVoiceRole", !!e.group_id, 60, true, data);
       await e.reply("请发送语音/音频文件；可以连续发送多条，发送「完成」保存，发送「跳过」取消。", 20, true);
@@ -519,49 +396,19 @@ export class VoxCPMVoice extends plugin {
   listVoiceRoles = Command(LIST_ROLE_REG, async (e) => {
     const roles = this.roles;
     const botId = e.bot?.self_id || e.self_id;
-    const botName = e.bot?.nickname || "VoxCPM";
+    const botName = e.bot?.nickname || "Sakura";
     const defaultRoleName = cleanText(this.config.defaultRole) || "未设置";
-    const defaultRole = this.defaultRole;
-    const defaultPrompt = defaultRole ? (cleanText(defaultRole.prompt) || "未设置") : "角色不存在";
-    const defaultHasAudio = defaultRole
-      ? (cleanText(defaultRole.referenceAudioPath) ? "已绑定" : "未绑定")
-      : "角色不存在";
     const aiDefaultRoleName = cleanText(this.config.aiDefaultRole) || "未设置";
-    const aiDefaultRole = this.aiDefaultRole;
-    const aiDefaultPrompt = aiDefaultRole ? (cleanText(aiDefaultRole.prompt) || "未设置") : "角色不存在";
-    const aiDefaultHasAudio = aiDefaultRole
-      ? (cleanText(aiDefaultRole.referenceAudioPath) ? "已绑定" : "未绑定")
-      : "角色不存在";
     const nodes = [
-      {
-        user_id: botId,
-        nickname: botName,
-        content: `默认角色 + AI默认角色 + ${roles.length} 个自定义角色\n使用：角色名说 文本\n普通默认：说 文本\nAI默认：AI工具固定使用`,
-      },
-      {
-        user_id: botId,
-        nickname: botName,
-        content: `普通默认角色：${defaultRoleName}\n声音描述：${defaultPrompt}\n参考语音：${defaultHasAudio}`,
-      },
-      {
-        user_id: botId,
-        nickname: botName,
-        content: `AI默认角色：${aiDefaultRoleName}\n声音描述：${aiDefaultPrompt}\n参考语音：${aiDefaultHasAudio}`,
-      },
-      ...roles.map((role, index) => {
-        const prompt = cleanText(role.prompt) || "未设置";
-        const hasAudio = cleanText(role.referenceAudioPath) ? "已绑定" : "未绑定";
-        return {
-          user_id: botId,
-          nickname: botName,
-          content: `${index + 1}. ${role.name}\n声音描述：${prompt}\n参考语音：${hasAudio}`,
-        };
-      }),
-    ];
+      `共 ${roles.length} 个语音角色\n指定角色：角色名说 文本\n普通默认：说 文本\nAI 默认：AI 工具发送语音时使用`,
+      `普通默认角色：${defaultRoleName}\n${describeVoiceRole(this.defaultRole)}`,
+      `AI 默认角色：${aiDefaultRoleName}\n${describeVoiceRole(this.aiDefaultRole)}`,
+      ...roles.map((role, index) => `${index + 1}. ${role.name}\n${describeVoiceRole(role)}`),
+    ].map((content) => ({ user_id: botId, nickname: botName, content }));
 
     await e.sendForwardMsg(nodes, {
       source: "语音角色列表",
-      prompt: `默认角色 + AI默认角色 + ${roles.length} 个自定义角色`,
+      prompt: `语音角色列表（${roles.length}）`,
       news: [{ text: `语音角色列表（${roles.length}）` }],
     });
     return true;
@@ -613,7 +460,7 @@ export class VoxCPMVoice extends plugin {
     });
   }
 
-  async getReferenceRecord(e, timeoutMs) {
+  async getReferenceRecord(e) {
     let record = this.findRecordSegment(e.message);
 
     if (!record && e.reply_id) {
@@ -622,14 +469,14 @@ export class VoxCPMVoice extends plugin {
     }
 
     if (!record) {
-      return this.getReferenceFile(e, timeoutMs);
+      return this.getReferenceFile(e);
     }
 
     const source = record.data?.url || record.data?.file;
-    return this.loadAudioSource(source, timeoutMs);
+    return loadAudioSource(source);
   }
 
-  async getReferenceFile(e, timeoutMs) {
+  async getReferenceFile(e) {
     let fileSeg = this.findFileSegment(e.message);
 
     if (!fileSeg && e.reply_id) {
@@ -645,7 +492,7 @@ export class VoxCPMVoice extends plugin {
     const directSource = fileSeg.data?.url || fileSeg.data?.file;
 
     if (directSource) {
-      const loaded = await this.loadAudioSource(directSource, timeoutMs);
+      const loaded = await loadAudioSource(directSource);
       if (loaded) {
         return {
           ...loaded,
@@ -688,7 +535,7 @@ export class VoxCPMVoice extends plugin {
       return null;
     }
 
-    const loaded = await this.loadAudioSource(downloadSource, timeoutMs);
+    const loaded = await loadAudioSource(downloadSource);
     if (!loaded) {
       return null;
     }
@@ -797,41 +644,5 @@ export class VoxCPMVoice extends plugin {
         removeRoleAudioFile(partPath);
       }
     }
-  }
-
-  async loadAudioSource(source, timeoutMs) {
-    if (typeof source !== "string" || !source.trim()) {
-      return null;
-    }
-
-    const normalized = source.trim();
-    if (/^https?:\/\//i.test(normalized)) {
-      return fetchBuffer(normalized, timeoutMs);
-    }
-
-    if (normalized.startsWith("base64://")) {
-      return {
-        buffer: Buffer.from(normalized.slice("base64://".length), "base64"),
-        fileName: "reference.wav",
-        mimeType: "audio/wav",
-      };
-    }
-
-    let filePath = normalized;
-    if (normalized.startsWith("file://")) {
-      filePath = fileURLToPath(normalized);
-    }
-
-    if (path.isAbsolute(filePath) || fs.existsSync(filePath)) {
-      const buffer = fs.readFileSync(filePath);
-      const fileName = inferFileName(filePath);
-      return {
-        buffer,
-        fileName,
-        mimeType: mimeFromFileName(fileName),
-      };
-    }
-
-    return null;
   }
 }

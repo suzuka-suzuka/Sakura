@@ -1,12 +1,13 @@
 // 模型与供应商的公共工具：配置里用“模型名（或别名）”引用模型，
 // 使用处保存一个有序的模型列表，排在前面的优先，失败时按顺序换下一个。
 
-export const MODEL_TYPES = ["chat", "image", "video"];
+export const MODEL_TYPES = ["chat", "image", "video", "tts"];
 
 export const DEFAULT_MODEL_TIMEOUT_MS = {
   chat: 300000,
   image: 300000,
   video: 900000,
+  tts: 180000,
 };
 
 /** 模型在配置里的标识：别名优先，留空则用模型名。 */

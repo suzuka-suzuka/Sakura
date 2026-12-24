@@ -1,4 +1,4 @@
-const DEFAULT_BASE_URL = "https://openbmb-voxcpm-demo.hf.space";
+export const DEFAULT_BASE_URL = "https://openbmb-voxcpm-demo.hf.space";
 const DEFAULT_TIMEOUT_MS = 180000;
 
 function normalizeBaseUrl(baseUrl = DEFAULT_BASE_URL) {
