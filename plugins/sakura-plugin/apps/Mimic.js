@@ -2,7 +2,7 @@ import { runAgentLoop } from "../lib/AIUtils/AgentRunner.js";
 import { loadMimicHistory, saveMimicHistory, touchMimicHistory } from "../lib/AIUtils/mimicHistory.js";
 import { beginPersonalMemory, finishPersonalMemory, getMemoryConversationText } from "../lib/AIUtils/automaticMemory.js";
 import { getQuoteContent } from "../lib/AIUtils/messaging.js";
-import { SPLIT_MESSAGE_PROMPT, createReplyQuoteTracker, sendAIReply } from "../lib/AIUtils/replySender.js";
+import { SPLIT_MESSAGE_PROMPT, createAIReplySender } from "../lib/AIUtils/replySender.js";
 import Setting from "../lib/setting.js";
 import { buildMultimodalQueryParts } from "../lib/AIUtils/messageParts.js";
 import { getMessageIdentifier } from "../lib/AIUtils/messageIdentifiers.js";
@@ -277,7 +277,7 @@ export class Mimic extends plugin {
     const prompt = split
       ? [selectedPresetPrompt, SPLIT_MESSAGE_PROMPT].filter(Boolean).join("\n\n")
       : selectedPresetPrompt;
-    const quoteTracker = createReplyQuoteTracker(e);
+    const sendReply = createAIReplySender(e, "mimic", { split });
     let memoryTask = null;
     let memoryHistory = null;
     try {
@@ -305,7 +305,7 @@ export class Mimic extends plugin {
         toolGroup,
         history: currentFullHistory,
         onIntermediateText: async (text) => {
-          await sendAIReply(e, text, { tracker: quoteTracker, split });
+          await sendReply(text);
         },
       });
 
@@ -328,9 +328,7 @@ export class Mimic extends plugin {
         return true;
       }
 
-      await sendAIReply(e, agentResult.finalText, {
-        tracker: quoteTracker,
-        split,
+      await sendReply(agentResult.finalText, {
         recall: shouldRecall ? config.recalltime : 0,
       });
       if (shouldUseHistory && agentResult.status === "completed") memoryHistory = getMemoryConversationText(currentFullHistory);

@@ -8,7 +8,7 @@ import { getQuoteContent } from "../lib/AIUtils/messaging.js";
 import { checkForNaiTags } from "../lib/AIUtils/naiChatDraw.js";
 import { buildMultimodalQueryParts } from "../lib/AIUtils/messageParts.js";
 import { randomReact, getImg } from "../lib/utils.js";
-import { createReplyQuoteTracker, sendAIReply } from "../lib/AIUtils/replySender.js";
+import { createAIReplySender } from "../lib/AIUtils/replySender.js";
 import { beginPersonalMemory, finishPersonalMemory, getMemoryConversationText } from "../lib/AIUtils/automaticMemory.js";
 import {
   getPrimaryPrefix,
@@ -224,7 +224,7 @@ export class AIChat extends plugin {
 
     let currentFullHistory = [];
     const naiDrawState = { scheduled: false };
-    const quoteTracker = createReplyQuoteTracker(e);
+    const sendReply = createAIReplySender(e, "chat");
     let memoryTask = null;
     let memoryHistory = null;
 
@@ -263,7 +263,7 @@ export class AIChat extends plugin {
             naiPrompt,
             { drawState: naiDrawState, imageCount: chatDrawCount }
           );
-          await sendAIReply(e, cleanedTextContent, { tracker: quoteTracker });
+          await sendReply(cleanedTextContent);
         },
       });
 
@@ -300,7 +300,7 @@ export class AIChat extends plugin {
         naiPrompt,
         { drawState: naiDrawState, imageCount: chatDrawCount }
       );
-      await sendAIReply(e, finalResponseText, { tracker: quoteTracker });
+      await sendReply(finalResponseText);
       if (agentResult.status === "completed") memoryHistory = completedHistory;
       return true;
     } catch (err) {

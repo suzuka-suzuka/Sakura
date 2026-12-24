@@ -1,5 +1,6 @@
 import Setting from "../setting.js"
-import { isMdText, smartReplyMsg } from "../utils.js"
+import { isMdText, replaceMarkdownGroupMentions, smartReplyMsg, stripMarkdownToPlainText } from "../utils.js"
+import { findVoiceRole, sendVoice, splitVoiceText } from "../voice/voiceService.js"
 import { parseAtMessage } from "./messaging.js"
 
 /** 一批回复最多拆成几条消息，多出来的行并进最后一条 */
@@ -55,16 +56,51 @@ export function splitReplyLines(text, maxMessages = MAX_SPLIT_MESSAGES) {
   return [...lines.slice(0, maxMessages - 1), lines.slice(maxMessages - 1).join("\n")]
 }
 
+/** 一轮对话共用引用计数和语音角色，工具调用前的回复与最终回复走同一条发送路径。 */
+export function createAIReplySender(e, source, { split } = {}) {
+  const tracker = createReplyQuoteTracker(e)
+  const config = Setting.getConfig("VoxCPMVoice", { selfId: e.self_id }) || {}
+  const enabled = source === "chat" ? config.autoVoiceChat : source === "mimic" && config.autoVoiceMimic
+  const voiceRole = enabled ? findVoiceRole(config, config.aiDefaultRole) : null
+  if (enabled && !voiceRole) logger.warn("[自动语音] 未找到 AI 默认语音角色，本轮改发文字。")
+
+  return (text, { recall = 0 } = {}) => sendAIReply(e, text, {
+    tracker, recall, voiceRole, split: split ?? Boolean(voiceRole),
+  })
+}
+
+async function sendVoiceReply(e, text, { voiceRole, split, recall, quote }) {
+  const messages = split ? splitReplyLines(text) : [text]
+  // 逐段等待发送完成，某一段失败时只补发它自己的原文。
+  for (const message of messages) {
+    // 群名片可能比原来的 @ 号码更长，按最终朗读内容检查单次合成上限。
+    const spoken = await replaceMarkdownGroupMentions(e, message)
+    const plain = isMdText(spoken) ? await stripMarkdownToPlainText(spoken) : spoken
+    const parts = splitVoiceText(plain || spoken)
+    for (const part of parts) {
+      try {
+        await sendVoice(e, voiceRole, part, { recall, quote })
+      } catch (error) {
+        logger.warn(`[自动语音] 本段改发文字：${error.message}`)
+        await e.reply(parseAtMessage(parts.length === 1 ? message : part), recall, quote)
+      }
+      quote = false
+    }
+  }
+}
+
 /**
  * 发送 AI 的一批回复（中间文本或最终回复）
- * - split：按换行分条发；Markdown 不拆
+ * - split：按换行分条发；文字模式下 Markdown 不拆
  * - 是否引用由 tracker 决定，只引用这批的第一条
  */
-export async function sendAIReply(e, text, { tracker = null, split = false, recall = 0 } = {}) {
+export async function sendAIReply(e, text, { tracker = null, split = false, recall = 0, voiceRole = null } = {}) {
   // 与 smartReplyMsg 的清理保持一致：清理后为空就不发，也不消耗这次引用判断
-  if (!text || !text.replace(/<draw>[\s\S]*?<\/draw>/gi, "").trim()) return
+  const cleaned = text?.replace(/<draw>[\s\S]*?<\/draw>/gi, "").trim()
+  if (!cleaned) return
 
   const quote = tracker?.nextBatch() ?? false
+  if (voiceRole) return sendVoiceReply(e, cleaned, { voiceRole, split, recall, quote })
   return await smartReplyMsg(e, text, {
     quote,
     textReplyFn: async (t) => {

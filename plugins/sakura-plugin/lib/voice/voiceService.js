@@ -42,10 +42,30 @@ async function generateVoxCPMAudio(role, text) {
   return downloadAudio(result.audioUrl);
 }
 
-export async function sendVoice(e, role, text) {
+/** 自动回复超过单次合成上限时优先在标点或空白处分段，避免截断表情的代理对。 */
+export function splitVoiceText(text) {
+  const chunks = [];
+  let rest = cleanText(text);
+  while (rest.length > MAX_TEXT_LENGTH) {
+    let end = MAX_TEXT_LENGTH;
+    for (let i = end; i >= MAX_TEXT_LENGTH / 2; i--) {
+      if (/[。！？!?；;，,、\s]/.test(rest[i - 1])) {
+        end = i;
+        break;
+      }
+    }
+    if (/[\uD800-\uDBFF]/.test(rest[end - 1])) end--;
+    chunks.push(rest.slice(0, end).trimEnd());
+    rest = rest.slice(end).trimStart();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+export async function sendVoice(e, role, text, { recall = 0, quote = false } = {}) {
   const audio = role.engine === "openai"
     ? await generateOpenAITTS(role, text, e.self_id ?? e.bot?.self_id)
     : await generateVoxCPMAudio(role, text);
-  const sent = await e.reply(segment.record(`base64://${audio.toString("base64")}`));
+  const sent = await e.reply(segment.record(`base64://${audio.toString("base64")}`), recall, quote);
   if (sent === false || sent === null) throw new Error("语音消息发送失败。");
 }

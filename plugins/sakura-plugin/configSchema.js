@@ -284,7 +284,9 @@ const VoiceRoleSchema = z.object({
 
 export const VoxCPMVoiceSchema = z.object({
     defaultRole: z.string().default('少女').describe('默认角色名|#voiceRoleSelect|未指定角色时使用，例如“说 内容”；从角色列表中读取同名配置'),
-    aiDefaultRole: z.string().default('少女').describe('AI默认角色名|#voiceRoleSelect|AI工具发送语音时固定使用；从角色列表中读取同名配置'),
+    aiDefaultRole: z.string().default('少女').describe('AI默认角色名|#voiceRoleSelect|自动语音回复和 AI 语音工具使用的角色'),
+    autoVoiceChat: z.boolean().default(false).describe('AI 对话自动转语音|前缀触发的 AI 回复按换行分条合成，只发语音。失败的片段改发文字，不影响独立的私聊 AI。'),
+    autoVoiceMimic: z.boolean().default(false).describe('伪人自动转语音|按伪人的“分几条发送”设置逐条合成，只发语音。失败的片段改发文字。'),
     roles: z.array(z.preprocess(
         (role) => role && typeof role === 'object' && !Array.isArray(role) && role.engine === undefined
             ? { ...defaultVoiceRole, ...role }
