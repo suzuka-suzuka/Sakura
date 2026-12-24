@@ -269,7 +269,7 @@ const VoiceRoleSchema = z.object({
     prompt: z.string().optional().describe('声音描述|#textarea|#showIf:engine=voxcpm|可留空，仅使用参考语音'),
     referenceAudioPath: z.string().optional().describe('参考语音路径|#showIf:engine=voxcpm|添加角色时可自动保存到 data/voxcpm-voice/roles'),
     ttsModels: modelList('语音模型', 'tts:openai', '在“模型与供应商”中添加用途为“语音生成”的 OpenAI 兼容模型。可选多个，按顺序尝试。', '#showIf:engine=openai'),
-    voice: z.string().trim().default('').describe('音色 ID（voice）|#showIf:engine=openai|#placeholder:例如 alloy 或 voice|填写供应商提供的音色名称或 ID'),
+    voice: z.string().trim().default('').describe('音色 ID（voice）|#showIf:engine=openai|#ttsVoiceSelect|#placeholder:例如 alloy 或 voice|选择语音模型后可从供应商获取音色，也可以直接填写音色 ID'),
     speed: z.number().min(0.25).max(4).default(1).describe('语速|#showIf:engine=openai|#min:0.25|#max:4|#step:0.01|1 为正常语速'),
 }).superRefine((role, ctx) => {
     if (role.engine === 'voxcpm') {

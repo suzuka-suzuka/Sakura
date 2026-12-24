@@ -13,6 +13,8 @@ import accountConfig from '../core/accountConfig.js';
 import { logger } from '../utils/logger.js';
 import { bot as botFacade, getBotSummaries } from '../api/client.js';
 import { AVAILABLE_TOOL_OPTIONS } from '../../plugins/sakura-plugin/lib/AIUtils/tools/tools.js';
+import { modelKey } from '../../plugins/sakura-plugin/lib/AIUtils/aiModels.js';
+import { listOpenAITTSVoices } from '../../plugins/sakura-plugin/lib/voice/OpenAITTSClient.js';
 import {
     getProviderModelDiscoveryFingerprint,
     listProviderModels,
@@ -1107,6 +1109,31 @@ async function handleApi(req, res) {
         } catch (error) {
             logger.warn(`[ConfigServer] Vertex 服务账号导入失败: ${error.message}`);
             sendJson(res, { success: false, error: error.message }, 422);
+        }
+        return true;
+    }
+
+    if (pathname === '/api/ai/voices' && req.method === 'GET') {
+        if (!requireAuth(req, res)) return true;
+        const selfId = parseSelfIdParam(url);
+        const name = url.searchParams.get('model')?.trim();
+        if (!name) {
+            sendJson(res, { success: false, error: '请先选择语音模型。' }, 400);
+            return true;
+        }
+        const models = pluginConfigManager.getConfig('sakura-plugin', 'Models', { selfId });
+        const model = models?.models?.find(item => item.type === 'tts' && modelKey(item) === name);
+        const providers = pluginConfigManager.getConfig('sakura-plugin', 'Providers', { selfId });
+        const provider = providers?.providers?.find(item => item.name === model?.provider && item.protocol === 'openai');
+        if (!provider) {
+            sendJson(res, { success: false, error: '请先保存语音模型和对应的 OpenAI 兼容供应商。' }, 404);
+            return true;
+        }
+        try {
+            const voices = await listOpenAITTSVoices(provider);
+            sendJson(res, { success: true, data: { voices } });
+        } catch (error) {
+            sendJson(res, { success: false, error: error.message }, 502);
         }
         return true;
     }

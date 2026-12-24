@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useRef, useCallback, useEffect, useMemo, useId } from 'react';
 import { createPortal } from 'react-dom';
 import DraftInput from './DraftInput';
+import TTSVoiceField from './TTSVoiceField';
 import Icon from './Icon';
 import { readAuthToken } from '../utils/authStorage';
 import { useDynamicOptions } from '../hooks/useDynamicOptions';
@@ -475,6 +476,20 @@ export default function ConfigField({ name, meta, value, onChange, scopeSelfId =
 
     if (isString && uiType === 'cron') {
         return <CronField name={name} displayName={displayName} help={help} value={value} onChange={onChange} />;
+    }
+
+    if (isString && uiType === 'ttsVoiceSelect') {
+        return (
+            <FieldShell label={displayName} help={help}>
+                <TTSVoiceField
+                    value={value}
+                    onChange={onChange}
+                    models={formValue?.ttsModels || []}
+                    placeholder={meta.placeholder}
+                    endpoint={buildScopedUrl('/api/ai/voices', scopeSelfId)}
+                />
+            </FieldShell>
+        );
     }
 
     if (isString && uiType === 'modelSelect') {

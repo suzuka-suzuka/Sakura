@@ -2089,6 +2089,117 @@ select.field-input {
   background: var(--surface-2);
 }
 
+.voice-field .field-input {
+  min-width: 0;
+}
+
+.voice-picker {
+  width: min(540px, calc(100vw - 28px));
+  height: min(84dvh, 680px);
+  max-height: calc(100dvh - 28px);
+  margin: auto;
+  border: none;
+  color: var(--text);
+}
+
+.voice-picker::backdrop {
+  background: var(--overlay);
+  backdrop-filter: blur(2px);
+}
+
+.voice-source,
+.voice-filters,
+.voice-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.voice-source {
+  padding: 10px 16px 8px 20px;
+}
+
+.voice-source strong,
+.voice-source select {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.voice-filters {
+  flex-wrap: wrap;
+  padding: 0 20px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.voice-filters select {
+  width: auto;
+  min-width: 0;
+  flex: 1;
+}
+
+.voice-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-results {
+  flex: 1 1 auto;
+  padding: 6px 10px;
+  overscroll-behavior: contain;
+}
+
+.voice-option {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  content-visibility: auto;
+  contain-intrinsic-height: auto 40px;
+}
+
+.voice-option:hover {
+  background: var(--surface-2);
+}
+
+.voice-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.voice-name strong {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.voice-name small {
+  font-size: 12px;
+}
+
+.voice-option[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.voice-status {
+  padding: 28px 20px;
+  text-align: center;
+}
+
+@media (max-width: 460px) {
+  .voice-count {
+    width: 100%;
+  }
+}
+
 .group-select-modal {
   width: min(520px, 100%);
 }
